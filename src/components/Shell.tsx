@@ -4,12 +4,12 @@ import { Suspense } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
   Activity, BarChart3, Bell, CalendarDays, CalendarRange,
-  ChevronLeft, CircleHelp, Clock3, Command, Fingerprint, Gauge, MapPin, Menu, Moon,
+  ChevronLeft, CircleHelp, Clock3, Fingerprint, Gauge, MapPin, Menu, Moon,
   Settings2, ShieldCheck, Sun, Users, X,
 } from 'lucide-react'
 
 type Theme = 'light' | 'dark'
-type ShellProps = { theme: Theme; onThemeChange: (theme: Theme) => void }
+type ShellProps = { theme: Theme; onThemeChange: (theme: Theme) => void; role: 'owner' | 'moderator' | 'employee'; userEmail: string }
 
 const adminNav = [
   { to: '/admin', label: 'نظرة عامة', icon: Gauge, end: true },
@@ -37,12 +37,12 @@ const titles: Record<string, string> = {
   '/employee/vacations': 'طلباتي للإجازة', '/employee/profile': 'الملف الشخصي والجهاز',
 }
 
-export function AppShell({ theme, onThemeChange }: ShellProps) {
+export function AppShell({ theme, onThemeChange, role, userEmail }: ShellProps) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const reducedMotion = useReducedMotion()
-  const isEmployee = pathname.startsWith('/employee')
-  const nav = isEmployee ? employeeNav : adminNav
+  const isEmployee = role === 'employee'
+  const nav = isEmployee ? employeeNav : adminNav.filter(item => item.to !== '/admin/access' || role === 'owner')
   const title = titles[pathname] ?? (pathname.startsWith('/admin/employees/') ? 'ملف الموظف' : 'إدارة الحضور')
   const [mobileOpen, setMobileOpen] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
@@ -53,27 +53,23 @@ export function AppShell({ theme, onThemeChange }: ShellProps) {
     {mobileOpen && <button className="mobile-scrim" aria-label="إغلاق القائمة" onClick={() => setMobileOpen(false)} />}
     <aside className={`sidebar ${mobileOpen ? 'sidebar-open' : ''}`}>
       <div className="brand-row">
-        <div className="brand-mark"><Command size={19} strokeWidth={1.8} /></div>
+        <div className="brand-mark"><Fingerprint size={19} strokeWidth={1.8} /></div>
         <div className="brand-copy"><strong>RU here?</strong><span>إدارة القوى العاملة</span></div>
         <button className="icon-button sidebar-close" aria-label="إغلاق القائمة" onClick={() => setMobileOpen(false)}><X size={18} /></button>
       </div>
-      {!isEmployee && <div className="role-switch" aria-label="التنقل بين معاينات الأدوار">
-        <button className="selected">المشرف</button>
-        <button onClick={() => { navigate('/employee'); setMobileOpen(false) }}>الموظف</button>
-      </div>}
-      <div className="nav-caption">{isEmployee ? 'مساحة الموظف' : 'مساحة المشرف'}</div>
+      <div className="nav-caption">{isEmployee ? 'مساحة الموظف' : role === 'owner' ? 'إدارة المالك' : 'مساحة المشرف'}</div>
       <nav className="side-nav" aria-label="التنقل الرئيسي">
         {nav.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Icon size={18} strokeWidth={1.8} /><span>{label}</span><ChevronLeft className="nav-chevron" size={14} />
         </NavLink>)}
       </nav>
       <div className="sidebar-bottom">
-        <div className="api-indicator"><span className="indicator-dot" /><div><strong>وضع الواجهة</strong><small>بانتظار ربط الخدمة</small></div></div>
+        <div className="api-indicator"><span className="indicator-dot" /><div><strong>خدمة البيانات</strong><small>حسب إعداد Firebase</small></div></div>
         <button className="nav-link help-link" onClick={() => setShowHelp(v => !v)}><CircleHelp size={18} /><span>مركز المساعدة</span><ChevronLeft className="nav-chevron" size={14} /></button>
-        {showHelp && <div className="help-note">هذه معاينة للواجهة. لا يتم إرسال بيانات إلى خادم.</div>}
+        {showHelp && <div className="help-note">تتطلب سجلات الموظفين إعداد خدمة SQL Connect وصلاحيات الحساب في Firebase.</div>}
         <button className="profile-row" onClick={() => navigate(isEmployee ? '/employee/profile' : '/admin')}>
-          <div className="avatar">{isEmployee ? 'م' : 'إ'}</div>
-          <div className="profile-copy"><strong>{isEmployee ? 'مساحة الموظف' : 'مساحة المشرف'}</strong><span>معاينة الواجهة</span></div>
+          <div className="avatar">{isEmployee ? 'م' : role === 'owner' ? 'م' : 'ش'}</div>
+          <div className="profile-copy"><strong>{isEmployee ? 'حساب الموظف' : role === 'owner' ? 'مالك النظام' : 'حساب المشرف'}</strong><span>{userEmail}</span></div>
           <Settings2 size={16} className="muted-icon" />
         </button>
       </div>
@@ -96,7 +92,7 @@ export function AppShell({ theme, onThemeChange }: ShellProps) {
         </div>
       </header>
       <div className="page-content"><AnimatePresence mode="wait" initial={false}><motion.div key={pathname} initial={reducedMotion ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={reducedMotion ? undefined : { opacity: 0, y: -3 }} transition={{ duration: reducedMotion ? 0 : 0.18, ease: 'easeOut' }}><Suspense fallback={<div className="route-loading" role="status"><span className="loading-ring" />جارٍ تحميل الصفحة</div>}><Outlet /></Suspense></motion.div></AnimatePresence></div>
-      <footer className="app-footer"><span>RU here?</span><span>واجهة أمامية تجريبية · لا يتم حفظ البيانات على الخادم</span><ShieldCheck size={15} /></footer>
+      <footer className="app-footer"><span>RU here?</span><span>إدارة الحضور · بيانات Firebase حسب إعداد الخدمة</span><ShieldCheck size={15} /></footer>
     </main>
   </div>
 }

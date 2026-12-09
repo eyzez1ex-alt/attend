@@ -4,11 +4,11 @@ This schema uses Firebase SQL Connect with Cloud SQL for PostgreSQL. It contains
 
 Before deployment:
 
-1. In Firebase Console, create a SQL Connect service for project `attend-d21ae` and choose its region, Cloud SQL instance, and database.
+1. In Firebase Console, create a SQL Connect service for project `attend-d21ae` and choose its region, Cloud SQL instance, and database. This provisions Cloud SQL resources and may incur charges.
 2. Copy `dataconnect.yaml.example` to `dataconnect/dataconnect.yaml` and replace every `REPLACE_WITH_...` value with the values shown in that service.
 3. The active Firebase project alias is `attend-d21ae`. The current `firebase.json` deploys the restrictive Storage rules only. Add the Data Connect source to it after the service config exists, or use `firebase.json.example` as a combined template.
-4. Set `VITE_DATACONNECT_SERVICE`, `VITE_DATACONNECT_LOCATION`, and `VITE_DATACONNECT_CONNECTOR` in `.env.local` to match the service and connector.
-5. Generate the typed web SDK with `firebase dataconnect:sdk:generate`, then deploy after reviewing SQL schema migrations and operation authorization: `firebase deploy --only dataconnect`.
+4. Set `VITE_DATACONNECT_SERVICE`, `VITE_DATACONNECT_LOCATION`, and `VITE_DATACONNECT_CONNECTOR` in `.env.local` to match the service and connector (`attendance` is the connector ID).
+5. Generate the typed web SDK with `firebase dataconnect:sdk:generate` using the output configuration in `connector/connector.yaml`, then deploy after reviewing SQL schema migrations and operation authorization: `firebase deploy --only dataconnect`.
 6. Deploy the Storage rules separately with `firebase deploy --only storage` after confirming the project shown by the CLI.
 
 ## Access policy

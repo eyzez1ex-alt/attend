@@ -71,6 +71,10 @@ export const authService = {
       const result = await signInWithEmailAndPassword(firebaseAuth, credentials.email.trim(), credentials.password)
       const session = await sessionForUser(result.user)
       if (session.data?.role === 'employee') {
+        if (!/^\d{5}$/.test(credentials.accessCode.trim())) {
+          await signOut(firebaseAuth)
+          return { data: null, error: { code: 'EMPLOYEE_CODE_FORMAT', message: 'رمز الموظف يجب أن يتكون من خمسة أرقام.' } }
+        }
         const token = await result.user.getIdTokenResult()
         const registeredCode = String(token.claims.employeeCode ?? token.claims.employee_id ?? '').trim().toLocaleLowerCase()
         if (!registeredCode || registeredCode !== credentials.accessCode.trim().toLocaleLowerCase()) {
