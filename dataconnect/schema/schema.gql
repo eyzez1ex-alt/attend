@@ -1,52 +1,119 @@
-# Example schema for simple movie review app
-
-# User table is keyed by Firebase Auth UID.
-type User @table {
-  # `@default(expr: "auth.uid")` sets it to Firebase Auth UID during insert and upsert.
-  id: String! @default(expr: "auth.uid")
-  username: String! @col(dataType: "varchar(50)")
-  # The `user: User!` field in the Review table generates the following one-to-many query field.
-  #  reviews_on_user: [Review!]!
-  # The `Review` join table the following many-to-many query field.
-  #  movies_via_Review: [Movie!]!
+type Employee @table(name: "employees") {
+  id: UUID! @default(expr: "uuidV4()")
+  firebaseUid: String @unique
+  employeeCode: String! @unique
+  fullName: String!
+  email: String!
+  department: String
+  isActive: Boolean! @default(value: true)
+  deviceStatus: String! @default(value: "unknown")
+  createdAt: Timestamp! @default(expr: "request.time")
+  updatedAt: Timestamp! @default(expr: "request.time")
 }
 
-# Movie is keyed by a randomly generated UUID.
-type Movie @table {
-  # If you do not pass a 'key' to `@table`, Data Connect automatically adds the following 'id' column.
-  # Feel free to uncomment and customize it.
-  #  id: UUID! @default(expr: "uuidV4()")
-  title: String!
-  imageUrl: String!
-  genre: String
+type Device @table(name: "devices") {
+  id: UUID! @default(expr: "uuidV4()")
+  employeeFirebaseUid: String! @index
+  label: String
+  platform: String
+  status: String! @default(value: "unassigned")
+  lastSeenAt: Timestamp
+  createdAt: Timestamp! @default(expr: "request.time")
+  updatedAt: Timestamp! @default(expr: "request.time")
 }
 
-# MovieMetadata is a metadata attached to a Movie.
-# Movie <-> MovieMetadata is a one-to-one relationship
-type MovieMetadata @table {
-  # @unique ensures each Movie can only one MovieMetadata.
-  movie: Movie! @unique
-  # The movie field adds the following foreign key field. Feel free to uncomment and customize it.
-  #  movieId: UUID!
-  rating: Float
-  releaseYear: Int
-  description: String
+type Attendance @table(name: "attendances") @unique(fields: ["employeeCode", "workDate"]) @index(fields: ["workDate", "employeeCode"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  employeeFirebaseUid: String @index
+  employeeCode: String!
+  employeeName: String!
+  workDate: Date!
+  checkInAt: Timestamp
+  checkOutAt: Timestamp
+  checkInLatitude: Float
+  checkInLongitude: Float
+  checkOutLatitude: Float
+  checkOutLongitude: Float
+  status: String! @default(value: "ABSENT")
+  locationCheckStatus: String! @default(value: "UNKNOWN")
+  updatedByUid: String
+  updatedAt: Timestamp! @default(expr: "request.time")
 }
 
-# Reviews is a join table between User and Movie.
-# It has a composite primary keys `userUid` and `movieId`.
-# A user can leave reviews for many movies. A movie can have reviews from many users.
-# User  <-> Review is a one-to-many relationship
-# Movie <-> Review is a one-to-many relationship
-# Movie <-> User is a many-to-many relationship
-type Review @table(name: "Reviews", key: ["movie", "user"]) {
-  user: User!
-  # The user field adds the following foreign key field. Feel free to uncomment and customize it.
-  #  userUid: String!
-  movie: Movie!
-  # The movie field adds the following foreign key field. Feel free to uncomment and customize it.
-  #  movieId: UUID!
-  rating: Int
-  reviewText: String
-  reviewDate: Date! @default(expr: "request.time")
+type Vacation @table(name: "vacations") @index(fields: ["employeeFirebaseUid", "startDate"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  employeeFirebaseUid: String @index
+  employeeCode: String!
+  employeeName: String!
+  vacationType: String!
+  startDate: Date!
+  endDate: Date!
+  totalDays: Int! @default(value: 0)
+  status: String! @default(value: "PENDING")
+  requestNote: String
+  decisionNote: String
+  createdByUid: String!
+  createdAt: Timestamp! @default(expr: "request.time")
+  reviewedByUid: String
+  reviewedAt: Timestamp
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type OfficialHoliday @table(name: "official_holidays") @unique(fields: ["holidayDate", "holidayName"]) @index(fields: ["holidayDate", "confirmationStatus"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  holidayName: String!
+  holidayDate: Date!
+  category: String!
+  announcementSource: String
+  sourceUrl: String
+  confirmationStatus: String! @default(value: "PENDING")
+  notes: String
+  createdByUid: String!
+  createdAt: Timestamp! @default(expr: "request.time")
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type WeeklyHolidayRule @table(name: "weekly_holiday_rules", key: "weekday") {
+  weekday: Int!
+  label: String!
+  isEnabled: Boolean! @default(value: false)
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type WorkLocation @table(name: "work_locations", key: "locationKey") {
+  locationKey: String! @default(value: "primary")
+  locationName: String!
+  latitude: Float!
+  longitude: Float!
+  radiusMeters: Int! @default(value: 600)
+  isActive: Boolean! @default(value: true)
+  updatedByUid: String!
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type ModeratorAccess @table(name: "moderator_access", key: "firebaseUid") {
+  firebaseUid: String!
+  email: String! @unique
+  status: String! @default(value: "ACTIVE")
+  grantedByUid: String!
+  grantedAt: Timestamp! @default(expr: "request.time")
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type AdminLog @table(name: "admin_logs") @index(fields: ["createdAt"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  actorUid: String!
+  action: String!
+  previousValue: String
+  newValue: String
+  createdAt: Timestamp! @default(expr: "request.time")
+}
+
+type MonthlyReport @table(name: "monthly_reports", key: ["reportYear", "reportMonth"]) {
+  reportYear: Int!
+  reportMonth: Int!
+  storagePath: String
+  generatedAt: Timestamp!
+  generationStatus: String! @default(value: "COMPLETED")
+  recordCount: Int! @default(value: 0)
 }

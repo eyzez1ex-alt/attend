@@ -9,5 +9,8 @@ firebase-debug.log
 dataconnect-debug.log
 pglite-debug.log
 dataconnect/.dataconnect/
+dataconnect/example/
+dataconnect/seed_data.gql
+src/dataconnect-generated/
 src/dataconnect/generated/README.md
 src/dataconnect/generated/.guides/

@@ -1,13 +1,15 @@
 specVersion: "v1"
-serviceId: "attendnce"
-location: "us-east4"
-schemas:
-  - source: "./schema"
-    datasource:
-      postgresql:
-        database: "fdcdb"
-        cloudSql:
-          instanceId: "attendnce-fdc"
-          # schemaValidation: "STRICT"     # STRICT mode makes Postgres schema match Data Connect exactly.
-          # schemaValidation: "COMPATIBLE" # COMPATIBLE mode makes Postgres schema compatible with Data Connect.
-connectorDirs: ["./example"]
+serviceId: attendance
+location: us-central1
+schema:
+  source: "./schema"
+  datasource:
+    postgresql:
+      database: attend
+      cloudSql:
+        # Create this Cloud SQL instance in Firebase SQL Connect, then keep its
+        # exact instance ID here. It is intentionally separate from the database name.
+        instanceId: attend-d21ae-db
+      schemaValidation: COMPATIBLE
+connectorDirs:
+  - "./connector"
