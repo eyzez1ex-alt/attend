@@ -112,7 +112,7 @@ query ListVacationRequests @auth(expr: "auth.token.email_verified == true && (au
   )
 }
 
-query ListOfficialHolidaysForRange($fromDate: Date!, $toDate: Date!) @auth(level: USER_EMAIL_VERIFIED) {
+query ListOfficialHolidaysForRange($fromDate: Date!, $toDate: Date!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator' || auth.token.role == 'employee')") {
   officialHolidays: _select(
     sql: """
       SELECT id, holiday_name AS "holidayName", holiday_date AS "holidayDate", category,
@@ -138,7 +138,7 @@ query GetOfficialHolidayById($id: UUID!) @auth(expr: "auth.token.email_verified 
   )
 }
 
-query GetActiveWorkLocation @auth(level: USER_EMAIL_VERIFIED) {
+query GetActiveWorkLocation @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator' || auth.token.role == 'employee')") {
   workLocations: _select(
     sql: """
       SELECT location_key AS "locationKey", location_name AS "locationName", latitude,
@@ -149,7 +149,7 @@ query GetActiveWorkLocation @auth(level: USER_EMAIL_VERIFIED) {
   )
 }
 
-query ListWeeklyHolidayRules @auth(level: USER_EMAIL_VERIFIED) {
+query ListWeeklyHolidayRules @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator' || auth.token.role == 'employee')") {
   weeklyHolidayRules: _select(
     sql: """
       SELECT weekday, label FROM weekly_holiday_rules WHERE is_enabled = true ORDER BY weekday
