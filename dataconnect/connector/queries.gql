@@ -1,0 +1,207 @@
+query ListEmployees @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") {
+  employees: _select(
+    sql: """
+      SELECT firebase_uid AS "firebaseUid", employee_code AS "employeeCode",
+             full_name AS "fullName", email, department, is_active AS "isActive",
+             device_status AS "deviceStatus"
+      FROM employees
+      ORDER BY full_name ASC
+      LIMIT 1000
+    """,
+    params: []
+  )
+}
+
+query GetMyEmployeeProfile @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") {
+  employees: _select(
+    sql: """
+      SELECT firebase_uid AS "firebaseUid", employee_code AS "employeeCode",
+             full_name AS "fullName", email, department, is_active AS "isActive",
+             device_status AS "deviceStatus"
+      FROM employees
+      WHERE firebase_uid = $1 AND is_active = true AND employee_code = $2
+      LIMIT 1
+    """,
+    params: [{_expr: "auth.uid"}, {_expr: "auth.token.employeeCode"}]
+  )
+}
+
+query GetMyAttendance @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") {
+  attendances: _select(
+    sql: """
+      SELECT employee_firebase_uid AS "employeeFirebaseUid", employee_code AS "employeeCode",
+             employee_name AS "employeeName",
+             json_build_object('employeeCode', employee_code, 'fullName', employee_name) AS employee,
+             work_date AS "workDate", check_in_at AS "checkInAt", check_out_at AS "checkOutAt",
+             status, location_check_status AS "locationCheckStatus"
+      FROM attendances
+      WHERE employee_firebase_uid = $1
+      ORDER BY work_date DESC
+      LIMIT 500
+    """,
+    params: [{_expr: "auth.uid"}]
+  )
+}
+
+query ListAttendanceByRange($fromDate: Date!, $toDate: Date!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") {
+  attendances: _select(
+    sql: """
+      SELECT employee_firebase_uid AS "employeeFirebaseUid", employee_code AS "employeeCode",
+             employee_name AS "employeeName",
+             json_build_object('employeeCode', employee_code, 'fullName', employee_name) AS employee,
+             work_date AS "workDate", check_in_at AS "checkInAt", check_out_at AS "checkOutAt",
+             status, location_check_status AS "locationCheckStatus"
+      FROM attendances
+      WHERE work_date BETWEEN $1 AND $2
+      ORDER BY work_date DESC, employee_name ASC
+      LIMIT 5000
+    """,
+    params: [$fromDate, $toDate]
+  )
+}
+
+query ListAttendanceForEmployeeByRange($employeeCode: String!, $fromDate: Date!, $toDate: Date!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") {
+  attendances: _select(
+    sql: """
+      SELECT employee_firebase_uid AS "employeeFirebaseUid", employee_code AS "employeeCode",
+             employee_name AS "employeeName",
+             json_build_object('employeeCode', employee_code, 'fullName', employee_name) AS employee,
+             work_date AS "workDate", check_in_at AS "checkInAt", check_out_at AS "checkOutAt",
+             status, location_check_status AS "locationCheckStatus"
+      FROM attendances
+      WHERE employee_code = $1 AND work_date BETWEEN $2 AND $3
+      ORDER BY work_date DESC
+      LIMIT 1000
+    """,
+    params: [$employeeCode, $fromDate, $toDate]
+  )
+}
+
+query GetMyVacations @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") {
+  vacations: _select(
+    sql: """
+      SELECT v.id, v.employee_firebase_uid AS "employeeFirebaseUid", v.employee_code AS "employeeCode",
+             v.employee_name AS "employeeName",
+             json_build_object('employeeCode', v.employee_code, 'fullName', v.employee_name) AS employee,
+             v.vacation_type AS "vacationType", v.start_date AS "startDate", v.end_date AS "endDate",
+             v.total_days AS "totalWorkingDays", v.status, v.request_note AS "requestNote",
+             v.decision_note AS "decisionNote", v.created_at AS "createdAt"
+      FROM vacations v
+      WHERE v.employee_firebase_uid = $1
+      ORDER BY v.created_at DESC
+      LIMIT 500
+    """,
+    params: [{_expr: "auth.uid"}]
+  )
+}
+
+query ListVacationRequests @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") {
+  vacations: _select(
+    sql: """
+      SELECT v.id, v.employee_firebase_uid AS "employeeFirebaseUid", v.employee_code AS "employeeCode",
+             v.employee_name AS "employeeName",
+             json_build_object('employeeCode', v.employee_code, 'fullName', v.employee_name) AS employee,
+             v.vacation_type AS "vacationType", v.start_date AS "startDate", v.end_date AS "endDate",
+             v.total_days AS "totalWorkingDays", v.status, v.request_note AS "requestNote",
+             v.decision_note AS "decisionNote", v.created_at AS "createdAt"
+      FROM vacations v
+      ORDER BY v.created_at DESC
+      LIMIT 2000
+    """,
+    params: []
+  )
+}
+
+query ListOfficialHolidaysForRange($fromDate: Date!, $toDate: Date!) @auth(level: USER_EMAIL_VERIFIED) {
+  officialHolidays: _select(
+    sql: """
+      SELECT id, holiday_name AS "holidayName", holiday_date AS "holidayDate", category,
+             announcement_source AS "announcementSource", source_url AS "sourceUrl",
+             confirmation_status AS "confirmationStatus", notes
+      FROM official_holidays
+      WHERE holiday_date BETWEEN $1 AND $2
+      ORDER BY holiday_date ASC
+    """,
+    params: [$fromDate, $toDate]
+  )
+}
+
+query GetOfficialHolidayById($id: UUID!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") {
+  officialHolidays: _select(
+    sql: """
+      SELECT id, holiday_name AS "holidayName", holiday_date AS "holidayDate", category,
+             announcement_source AS "announcementSource", source_url AS "sourceUrl",
+             confirmation_status AS "confirmationStatus", notes
+      FROM official_holidays WHERE id = $1 LIMIT 1
+    """,
+    params: [$id]
+  )
+}
+
+query GetActiveWorkLocation @auth(level: USER_EMAIL_VERIFIED) {
+  workLocations: _select(
+    sql: """
+      SELECT location_key AS "locationKey", location_name AS "locationName", latitude,
+             longitude, radius_meters AS "radiusMeters", is_active AS "isActive"
+      FROM work_locations WHERE location_key = 'primary' AND is_active = true LIMIT 1
+    """,
+    params: []
+  )
+}
+
+query ListWeeklyHolidayRules @auth(level: USER_EMAIL_VERIFIED) {
+  weeklyHolidayRules: _select(
+    sql: """
+      SELECT weekday, label FROM weekly_holiday_rules WHERE is_enabled = true ORDER BY weekday
+    """,
+    params: []
+  )
+}
+
+query ListModeratorAccess @auth(expr: "auth.token.email_verified == true && auth.token.email == 'yusufgibrel3@gmail.com'") {
+  moderatorAccesses: _select(
+    sql: """
+      SELECT firebase_uid AS "firebaseUid", email, status, granted_at AS "grantedAt"
+      FROM moderator_access ORDER BY email
+    """,
+    params: []
+  )
+}
+
+query ListAdminLogs @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") {
+  adminLogs: _select(
+    sql: """
+      SELECT id, actor_uid AS "actorUid", action, previous_value AS "previousValue",
+             new_value AS "newValue", created_at AS "createdAt"
+      FROM admin_logs ORDER BY created_at DESC LIMIT 1000
+    """,
+    params: []
+  )
+}
+
+query ListMonthlyReports @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") {
+  monthlyReports: _select(
+    sql: """
+      SELECT report_year AS "reportYear", report_month AS "reportMonth", storage_path AS "storagePath",
+             generated_at AS "generatedAt", generation_status AS "generationStatus",
+             record_count AS "recordCount"
+      FROM monthly_reports ORDER BY report_year DESC, report_month DESC LIMIT 120
+    """,
+    params: []
+  )
+}
+
+# These operations are called only by the scheduled Cloud Function through the
+# generated Admin SDK. They are deliberately unavailable to browser clients.
+query GetMonthlyReportRows($fromDate: Date!, $toDate: Date!) @auth(level: NO_ACCESS) {
+  rows: _select(
+    sql: """
+      SELECT employee_code AS "employeeCode", employee_name AS "employeeName", work_date AS "workDate",
+             check_in_at AS "checkInAt", check_out_at AS "checkOutAt", status,
+             location_check_status AS "locationCheckStatus"
+      FROM attendances WHERE work_date BETWEEN $1 AND $2
+      ORDER BY work_date ASC, employee_name ASC
+    """,
+    params: [$fromDate, $toDate]
+  )
+}

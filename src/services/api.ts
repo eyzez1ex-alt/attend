@@ -8,11 +8,12 @@ import {
   signOut,
   type User,
 } from 'firebase/auth'
-import { getBytes, getStorage, ref } from 'firebase/storage'
+import { httpsCallable } from 'firebase/functions'
+import { getBytes, ref } from 'firebase/storage'
 import { MODERATOR_OWNER_EMAIL } from '../constants/access'
-import { countCompletedAttendanceDays, getEligibleWorkingDates } from '../utils/attendance'
-import { firebaseApp, firebaseAuth, firebaseConfigured } from './firebase'
-import { deleteEmployeeRecord, grantModerator, getFirestoreUserRole, registerBrowserAttendance, revokeModerator, runFirestoreMutation as runMutation, runFirestoreQuery as runQuery, saveEmployeeRecord } from './firestoreData'
+import { getEligibleWorkingDates, isCompletedAttendanceDay } from '../utils/attendance'
+import { firebaseApp, firebaseAuth, firebaseConfigured, firebaseFunctions, firebaseStorage } from './firebase'
+import { runMutation, runQuery } from './sqlConnect'
 import type {
   Attendance,
   AttendanceStatistics,
@@ -28,11 +29,6 @@ import type {
 
 export interface ApiError { message: string; code?: string }
 export interface ApiResult<T> { data: T | null; error: ApiError | null }
-
-const blockedByTrustedBackend = <T>(reason: string): Promise<ApiResult<T>> => Promise.resolve({
-  data: null,
-  error: { code: 'TRUSTED_BACKEND_REQUIRED', message: reason },
-})
 
 function firebaseError(error: unknown): ApiError {
   const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : 'FIREBASE_ERROR'
@@ -54,12 +50,11 @@ async function sessionForUser(user: User): Promise<ApiResult<AuthSession>> {
   const email = user.email?.trim().toLocaleLowerCase() ?? ''
   if (!user.emailVerified) return { data: null, error: { code: 'EMAIL_NOT_VERIFIED', message: 'تحقق من بريد الحساب قبل تسجيل الدخول إلى مساحة النظام.' } }
   if (email === MODERATOR_OWNER_EMAIL) return { data: { userId: user.uid, email, role: 'owner' }, error: null }
-  const storedRole = await getFirestoreUserRole(user.uid, user.email)
   const claimRole = claims.role
   let role: SystemRole | null = null
 
-  if (storedRole.role === 'moderator' || claimRole === 'moderator' || claimRole === 'admin' || claims.moderator === true || claims.admin === true) role = 'moderator'
-  else if (storedRole.role === 'employee' || claimRole === 'employee') role = 'employee'
+  if (claimRole === 'moderator') role = 'moderator'
+  else if (claimRole === 'employee') role = 'employee'
 
   if (!role) return { data: null, error: { code: 'ROLE_NOT_CONFIGURED', message: 'تم التحقق من الحساب، لكن لم يُضف له دور نظام موثّق بعد.' } }
   return { data: { userId: user.uid, email, role }, error: null }
@@ -78,8 +73,7 @@ export const authService = {
           return { data: null, error: { code: 'EMPLOYEE_CODE_FORMAT', message: 'رمز الموظف يجب أن يتكون من خمسة أرقام.' } }
         }
         const token = await result.user.getIdTokenResult()
-        const storedRole = await getFirestoreUserRole(result.user.uid, result.user.email)
-        const registeredCode = String(storedRole.employeeCode ?? token.claims.employeeCode ?? token.claims.employee_id ?? '').trim().toLocaleLowerCase()
+        const registeredCode = String(token.claims.employeeCode ?? '').trim()
         if (!registeredCode || registeredCode !== credentials.accessCode.trim().toLocaleLowerCase()) {
           await signOut(firebaseAuth)
           return { data: null, error: { code: 'EMPLOYEE_CODE_MISMATCH', message: 'رقم الموظف أو رمز الدخول غير مطابق للحساب.' } }
@@ -113,7 +107,7 @@ export const authService = {
   },
 }
 
-type EmployeeRow = { firebaseUid: string; employeeCode: string; fullName: string; email: string; department?: string | null; isActive: boolean; deviceStatus?: Employee['device'] }
+type EmployeeRow = { firebaseUid?: string | null; employeeCode: string; fullName: string; email: string; department?: string | null; isActive: boolean; deviceStatus?: Employee['device'] }
 type VacationRow = {
   id: string; employeeFirebaseUid?: string; employee?: { employeeCode: string; fullName: string } | null
   vacationType: string; startDate: string; endDate: string; totalWorkingDays?: number | null; status: string
@@ -124,7 +118,7 @@ type HolidayRow = {
   sourceUrl?: string | null; confirmationStatus: string; notes?: string | null
 }
 type AttendanceRow = {
-  employeeFirebaseUid: string; employee?: { employeeCode?: string; fullName?: string } | null
+  employeeFirebaseUid?: string | null; employeeCode?: string; employee?: { employeeCode?: string; fullName?: string } | null
   workDate: string; checkInAt?: string | null; checkOutAt?: string | null; status?: string | null
   locationCheckStatus?: string | null
 }
@@ -137,7 +131,8 @@ const monthRange = (year: number, month: number) => ({
   toDate: `${year}-${String(month).padStart(2, '0')}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, '0')}`,
 })
 const yearRange = (year: number) => ({ fromDate: `${year}-01-01`, toDate: `${year}-12-31` })
-const currentRange = () => { const now = new Date(); return monthRange(now.getFullYear(), now.getMonth() + 1) }
+const cairoToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+const currentRange = () => { const today = cairoToday(); return monthRange(Number(today.slice(0, 4)), Number(today.slice(5, 7))) }
 const displayTime = (timestamp?: string | null) => timestamp
   ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Africa/Cairo' }).format(new Date(timestamp))
   : undefined
@@ -154,8 +149,8 @@ function mapAttendance(row: AttendanceRow): Attendance {
         : raw === 'official_holiday' ? 'official-holiday'
           : raw === 'weekly_holiday' ? 'weekly-holiday' : 'absent'
   return {
-    id: `${row.employeeFirebaseUid}:${row.workDate}`,
-    employeeId: row.employee?.employeeCode ?? row.employeeFirebaseUid,
+    id: `${row.employeeFirebaseUid ?? row.employee?.employeeCode ?? row.employeeCode ?? 'employee'}:${row.workDate}`,
+    employeeId: row.employee?.employeeCode ?? row.employeeCode ?? row.employeeFirebaseUid ?? '',
     employeeName: row.employee?.fullName ?? '',
     date: row.workDate,
     checkIn: displayTime(row.checkInAt),
@@ -203,6 +198,69 @@ function mapHoliday(row: HolidayRow): OfficialHoliday {
   }
 }
 
+async function updateEmployeeClaim(uid: string, email: string, employeeCode: string, enabled: boolean): Promise<ApiResult<void>> {
+  if (!firebaseFunctions) return { data: null, error: { code: 'FUNCTIONS_NOT_CONFIGURED', message: 'خدمة Firebase Functions غير مهيأة لتحديث دور حساب الموظف.' } }
+  try {
+    const call = httpsCallable<{ uid: string; email: string; employeeCode: string; enabled: boolean }, { status: string }>(firebaseFunctions, 'setEmployeeAccess')
+    await call({ uid, email: email.trim().toLowerCase(), employeeCode, enabled })
+    return { data: undefined, error: null }
+  } catch (error) { return { data: null, error: firebaseError(error) } }
+}
+
+async function saveEmployeeRecord(employee: Employee, previous?: Employee): Promise<ApiResult<Employee>> {
+  if (!/^\d{5}$/.test(employee.id)) return { data: null, error: { code: 'INVALID_EMPLOYEE_CODE', message: 'رقم الموظف يجب أن يتكون من خمسة أرقام.' } }
+  if (employee.name.trim().length < 2 || !employee.email.trim()) return { data: null, error: { code: 'INVALID_EMPLOYEE', message: 'أدخل الاسم والبريد الإلكتروني للموظف.' } }
+  const variables = {
+    employeeCode: employee.id,
+    firebaseUid: employee.accountUid?.trim() || null,
+    fullName: employee.name.trim(),
+    email: employee.email.trim().toLowerCase(),
+    department: employee.department.trim() || null,
+    isActive: employee.active,
+    deviceStatus: employee.device,
+  }
+  const nextUid = employee.accountUid?.trim() ?? ''
+  const previousUid = previous?.accountUid?.trim() ?? ''
+  const shouldLinkNextAccount = Boolean(nextUid && employee.active)
+  if (shouldLinkNextAccount) {
+    const linked = await updateEmployeeClaim(nextUid, employee.email, employee.id, true)
+    if (linked.error) return { data: null, error: linked.error }
+  }
+  const result = previous
+    ? await runMutation<{ employee?: EmployeeRow }, typeof variables & { existingCode: string }>('UpdateEmployee', { ...variables, existingCode: previous.id })
+    : await runMutation<{ employee?: EmployeeRow }, typeof variables>('CreateEmployee', variables)
+  if (result.error) {
+    if (shouldLinkNextAccount) {
+      if (nextUid === previousUid && previous?.active) await updateEmployeeClaim(nextUid, previous.email, previous.id, true)
+      else await updateEmployeeClaim(nextUid, employee.email, employee.id, false)
+    }
+    return { data: null, error: result.error }
+  }
+  if (previousUid && previousUid !== nextUid) {
+    const revoked = await updateEmployeeClaim(previousUid, previous?.email ?? '', previous?.id ?? employee.id, false)
+    if (revoked.error) return { data: null, error: revoked.error }
+  }
+  if (nextUid && !employee.active) {
+    const revoked = await updateEmployeeClaim(nextUid, employee.email, employee.id, false)
+    if (revoked.error) return { data: null, error: revoked.error }
+  }
+
+  const row = result.data?.employee
+  return { data: row ? employeeFromRow(row) : employee, error: null }
+}
+
+async function deleteEmployeeRecord(employeeCode: string): Promise<ApiResult<void>> {
+  const existing = await employeeService.getEmployee(employeeCode)
+  if (existing.error || !existing.data) return { data: null, error: existing.error ?? { code: 'NOT_FOUND', message: 'لم يُعثر على ملف الموظف.' } }
+  const result = await runMutation<{ deleted?: number }, { employeeCode: string }>('DeleteEmployee', { employeeCode })
+  if (result.error) return { data: null, error: result.error }
+  if (existing.data.accountUid) {
+    const revoked = await updateEmployeeClaim(existing.data.accountUid, existing.data.email, existing.data.id, false)
+    if (revoked.error) return revoked
+  }
+  return { data: undefined, error: null }
+}
+
 export const employeeService = {
   getEmployees: async (): Promise<ApiResult<Employee[]>> => {
     const result = await runQuery<RowCollection<EmployeeRow>, Record<string, never>>('ListEmployees', {})
@@ -227,7 +285,7 @@ export const employeeService = {
   updateEmployee: async (id: string, updates: Partial<Employee>): Promise<ApiResult<Employee>> => {
     const current = await employeeService.getEmployee(id)
     if (current.error || !current.data) return { data: null, error: current.error ?? { code: 'NOT_FOUND', message: 'لم يُعثر على الموظف.' } }
-    return saveEmployeeRecord({ ...current.data, ...updates, id: current.data.id }, current.data.id)
+    return saveEmployeeRecord({ ...current.data, ...updates, id: current.data.id }, current.data)
   },
   deleteEmployee: (id: string) => deleteEmployeeRecord(id),
 }
@@ -244,18 +302,65 @@ async function loadAttendanceRows(filters?: { from?: string; to?: string; employ
   }
   if (!managerRole(session.data.role)) return { data: null, error: { code: 'ROLE_NOT_ALLOWED', message: 'هذه البيانات متاحة للمشرفين المخولين فقط.' } }
   if (filters?.employeeId) {
-    const employee = await employeeService.getEmployee(filters.employeeId)
-    if (employee.error) return { data: null, error: employee.error }
-    if (!employee.data?.accountUid) return { data: null, error: { code: 'EMPLOYEE_UID_MISSING', message: 'ملف الموظف غير مرتبط بحساب مصادقة.' } }
-    const result = await runQuery<RowCollection<AttendanceRow>, { employeeUid: string; fromDate: string; toDate: string }>('ListAttendanceForEmployeeByRange', { employeeUid: employee.data.accountUid, ...range })
+    const result = await runQuery<RowCollection<AttendanceRow>, { employeeCode: string; fromDate: string; toDate: string }>('ListAttendanceForEmployeeByRange', { employeeCode: filters.employeeId, ...range })
     return result.error ? { data: null, error: result.error } : { data: asArray(result.data?.attendances).map(mapAttendance), error: null }
   }
   const result = await runQuery<RowCollection<AttendanceRow>, { fromDate: string; toDate: string }>('ListAttendanceByRange', range)
   return result.error ? { data: null, error: result.error } : { data: asArray(result.data?.attendances).map(mapAttendance), error: null }
 }
 
+/** Derives absence rows for closed eligible workdays without inserting synthetic records into PostgreSQL. */
+async function loadDerivedAbsenceRows(filters?: { from?: string; to?: string; employeeId?: string }): Promise<ApiResult<Attendance[]>> {
+  const session = await authService.getCurrentUser()
+  if (session.error) return { data: null, error: session.error }
+  if (!session.data || !managerRole(session.data.role)) return { data: null, error: { code: 'ROLE_NOT_ALLOWED', message: 'تقارير الغياب متاحة للمالك والمشرفين فقط.' } }
+  const requested = filters?.from && filters?.to ? { from: filters.from, to: filters.to } : (() => { const current = currentRange(); return { from: current.fromDate, to: current.toDate } })()
+  const today = cairoToday()
+  const yesterdayDate = new Date(`${today}T00:00:00Z`)
+  yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1)
+  const closedThrough = yesterdayDate.toISOString().slice(0, 10)
+  const range = { from: requested.from, to: requested.to < closedThrough ? requested.to : closedThrough }
+  if (range.to < range.from) return { data: [], error: null }
+  const [employees, attendance, holidays, vacations, weekly] = await Promise.all([
+    employeeService.getEmployees(),
+    loadAttendanceRows(range),
+    holidayService.getOfficialHolidaysInRange(range.from, range.to),
+    vacationService.getVacations(),
+    runQuery<RowCollection<{ weekday: number }>, Record<string, never>>('ListWeeklyHolidayRules', {}),
+  ])
+  const error = employees.error ?? attendance.error ?? holidays.error ?? vacations.error ?? weekly.error
+  if (error) return { data: null, error }
+  const weeklyDays = asArray(weekly.data?.weeklyHolidayRules).map(rule => rule.weekday % 7)
+  if (weeklyDays.length === 0) return { data: null, error: { code: 'WEEKLY_RULES_NOT_CONFIGURED', message: 'اضبط العطلة الأسبوعية أولاً لحساب أيام الغياب المؤهلة.' } }
+  const confirmedHolidays = asArray(holidays.data).filter(item => item.category === 'weekly' || item.confirmed).map(item => ({ date: item.date }))
+  const actualRows = asArray(attendance.data)
+  const vacationRows = asArray(vacations.data)
+  const employeesInScope = asArray(employees.data).filter(item => item.active && (!filters?.employeeId || item.id === filters.employeeId))
+  const completedDays = new Set(actualRows
+    .filter(row => (row.status === 'present' || row.status === 'late') && Boolean(row.checkIn?.trim()) && Boolean(row.checkOut?.trim()))
+    .map(row => `${row.employeeId}:${row.date}`))
+  const explicitAbsences = new Set(actualRows.filter(row => row.status === 'absent').map(row => `${row.employeeId}:${row.date}`))
+  const absences: Attendance[] = []
+  for (const employee of employeesInScope) {
+    const employeeVacations = vacationRows.filter(item => item.employeeId === employee.id)
+    const eligibleDates = getEligibleWorkingDates(range.from, range.to, {
+      holidays: confirmedHolidays,
+      weeklyOffDays: weeklyDays,
+      vacations: employeeVacations.map(item => ({ startDate: item.startDate, endDate: item.endDate, status: item.status })),
+    })
+    for (const date of eligibleDates) {
+      const key = `${employee.id}:${date}`
+      if (!completedDays.has(key) && !explicitAbsences.has(key)) {
+        absences.push({ id: `derived-absence:${employee.id}:${date}`, employeeId: employee.id, employeeName: employee.name, date, status: 'absent', gpsVerified: null })
+      }
+    }
+  }
+  return { data: absences, error: null }
+}
+
 export const attendanceService = {
   getAttendance: loadAttendanceRows,
+  getAbsenceReport: loadDerivedAbsenceRows,
   /** Client-side geofence preview only; the trusted server must validate every check-in/out. */
   verifyAttendanceLocation: async (payload: { latitude: number; longitude: number }): Promise<ApiResult<GeofenceVerification>> => {
     const location = await locationService.getWorkLocation()
@@ -269,19 +374,32 @@ export const attendanceService = {
     const distanceMeters = earthRadius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
     return { data: { geofenceStatus: distanceMeters <= 600 ? 'inside' : 'outside' }, error: null }
   },
-  registerCheckIn: (payload: { latitude: number; longitude: number }) => registerBrowserAttendance('check-in', payload),
-  registerCheckOut: (payload: { latitude: number; longitude: number }) => registerBrowserAttendance('check-out', payload),
+  registerCheckIn: (payload: { latitude: number; longitude: number }) => registerAttendanceAction('check-in', payload),
+  registerCheckOut: (payload: { latitude: number; longitude: number }) => registerAttendanceAction('check-out', payload),
   updateAttendance: async (_id: string, updates: Partial<Attendance>): Promise<ApiResult<Attendance>> => {
     if (!updates.employeeId || !updates.date) return { data: null, error: { code: 'INVALID_ATTENDANCE', message: 'يجب تحديد الموظف وتاريخ سجل الحضور.' } }
     const record = updates as Attendance
-    const result = await runMutation<{ attendance_update?: { id: string } }, { attendance: Attendance }>('UpdateAttendance', { attendance: record })
+    const timestampFor = (time?: string) => {
+      if (!time) return null
+      const value = new Date(`${record.date}T${time}:00`)
+      return Number.isNaN(value.valueOf()) ? null : value.toISOString()
+    }
+    const result = await runMutation<{ attendance?: unknown }, {
+      employeeCode: string; workDate: string; checkInAt: string | null; checkOutAt: string | null; status: string; locationCheckStatus: string
+    }>('UpdateAttendance', {
+      employeeCode: record.employeeId, workDate: record.date, checkInAt: timestampFor(record.checkIn),
+      checkOutAt: timestampFor(record.checkOut), status: record.status.replace(/-/g, '_').toUpperCase(),
+      locationCheckStatus: record.gpsVerified === true ? 'INSIDE' : record.gpsVerified === false ? 'OUTSIDE' : 'UNKNOWN',
+    })
     if (result.error) return { data: null, error: result.error }
     const refreshed = await loadAttendanceRows({ from: record.date, to: record.date })
     const saved = refreshed.data?.find(item => item.employeeId === record.employeeId && item.date === record.date)
     return saved ? { data: saved, error: null } : refreshed.error ? { data: null, error: refreshed.error } : { data: { ...record, id: `${record.employeeId}:${record.date}` }, error: null }
   },
   getAttendanceStatistics: async (filters?: { from?: string; to?: string; employeeId?: string }): Promise<ApiResult<AttendanceStatistics>> => {
-    const range = filters?.from && filters?.to ? { from: filters.from, to: filters.to } : (() => { const current = currentRange(); return { from: current.fromDate, to: current.toDate } })()
+    const requestedRange = filters?.from && filters?.to ? { from: filters.from, to: filters.to } : (() => { const current = currentRange(); return { from: current.fromDate, to: current.toDate } })()
+    const today = cairoToday()
+    const range = { ...requestedRange, to: requestedRange.to > today ? today : requestedRange.to }
     const session = await authService.getCurrentUser()
     if (session.error) return { data: null, error: session.error }
     if (!session.data) return { data: null, error: { code: 'AUTH_REQUIRED', message: 'سجّل الدخول لعرض الإحصاءات.' } }
@@ -313,21 +431,35 @@ export const attendanceService = {
     let eligibleDaysTotal = 0
     let absentDays = 0
     let approvedVacationDays = 0
+    const completedEligibleDays = new Set<string>()
+    const lateEligibleDays = new Set<string>()
     for (const employeeId of employeeIds) {
       const employeeVacations = selectedVacations.filter(item => item.employeeId === employeeId)
       const eligibleDays = getEligibleWorkingDates(range.from, range.to, {
-        holidays: asArray(holidays.data).filter(item => item.confirmed && item.category !== 'weekly').map(item => ({ date: item.date })),
+        holidays: asArray(holidays.data).filter(item => item.category === 'weekly' || item.confirmed).map(item => ({ date: item.date })),
         weeklyOffDays: weeklyDays,
         vacations: employeeVacations.map(item => ({ startDate: item.startDate, endDate: item.endDate, status: item.status })),
       })
       const employeeRecords = records.filter(item => item.employeeId === employeeId)
-      const absent = new Set(employeeRecords.filter(item => item.status === 'absent').map(item => item.date))
-      eligibleDaysTotal += eligibleDays.length
-      absentDays += eligibleDays.filter(date => absent.has(date)).length
-      approvedVacationDays += employeeVacations.filter(item => item.status === 'approved').reduce((sum, item) => sum + item.totalDays, 0)
+      const lastClosedWorkday = new Date(`${today}T00:00:00Z`)
+      lastClosedWorkday.setUTCDate(lastClosedWorkday.getUTCDate() - 1)
+      const absenceCutoff = lastClosedWorkday.toISOString().slice(0, 10)
+      const completedDates = new Set(employeeRecords.filter(item => (item.status === 'present' || item.status === 'late') && item.checkIn && item.checkOut).map(item => item.date))
+      eligibleDaysTotal += eligibleDays.filter(date => date < today || completedDates.has(date)).length
+      absentDays += eligibleDays.filter(date => date <= absenceCutoff && !completedDates.has(date)).length
+      const eligibleDateSet = new Set(eligibleDays)
+      for (const record of employeeRecords) {
+        const key = `${record.employeeId}:${record.date}`
+        if (eligibleDateSet.has(record.date) && isCompletedAttendanceDay(record)) {
+          completedEligibleDays.add(key)
+          if (record.status === 'late') lateEligibleDays.add(key)
+        }
+      }
+      approvedVacationDays += employeeVacations.filter(item => item.status === 'approved' && item.startDate <= range.to && item.endDate >= range.from)
+        .reduce((sum, item) => sum + Math.max(0, Math.floor((Math.min(Date.parse(`${item.endDate}T00:00:00Z`), Date.parse(`${range.to}T00:00:00Z`)) - Math.max(Date.parse(`${item.startDate}T00:00:00Z`), Date.parse(`${range.from}T00:00:00Z`))) / 86400000) + 1), 0)
     }
-    const completed = countCompletedAttendanceDays(records)
-    const late = records.filter(item => item.status === 'late' && Boolean(item.checkIn?.trim()) && Boolean(item.checkOut?.trim())).length
+    const completed = completedEligibleDays.size
+    const late = lateEligibleDays.size
     return { data: {
       presentDays: completed,
       absentDays,
@@ -341,6 +473,17 @@ export const attendanceService = {
     const result = await loadAttendanceRows({ from: range.fromDate, to: range.toDate })
     return result.error ? { data: null, error: result.error } : { data: { year, month, generatedAt: new Date().toISOString(), attendance: result.data ?? [] }, error: null }
   },
+}
+
+async function registerAttendanceAction(action: 'check-in' | 'check-out', coordinates: { latitude: number; longitude: number }): Promise<ApiResult<import('../types').AttendanceActionResult>> {
+  if (!Number.isFinite(coordinates.latitude) || Math.abs(coordinates.latitude) > 90 || !Number.isFinite(coordinates.longitude) || Math.abs(coordinates.longitude) > 180) {
+    return { data: null, error: { code: 'INVALID_COORDINATES', message: 'تعذر التحقق من موقع الجهاز. اسمح بالوصول إلى الموقع وحاول مجدداً.' } }
+  }
+  const operation = action === 'check-in' ? 'RegisterCheckIn' : 'RegisterCheckOut'
+  const result = await runMutation<{ attendance?: AttendanceRow | null }, typeof coordinates>(operation, coordinates)
+  if (result.error) return { data: null, error: result.error }
+  const row = result.data?.attendance
+  return { data: { geofenceStatus: 'inside', attendance: row ? mapAttendance(row) : null }, error: null }
 }
 
 async function loadVacationRows(): Promise<ApiResult<Vacation[]>> {
@@ -367,21 +510,19 @@ export const vacationService = {
     const session = await authService.getCurrentUser()
     if (!session.data) return { data: null, error: session.error ?? { code: 'AUTH_REQUIRED', message: 'سجّل الدخول لإرسال طلب الإجازة.' } }
     if (session.data.role === 'employee') {
-      const result = await runMutation<{ vacation_insert?: { id: string } }, { vacationType: string; startDate: string; endDate: string; requestNote?: string }>('CreateVacationRequest', {
+      const result = await runMutation<{ vacation?: { id: string } }, { vacationType: string; startDate: string; endDate: string; requestNote?: string }>('CreateVacationRequest', {
         vacationType: vacationTypeCode(vacation.type), startDate: vacation.startDate, endDate: vacation.endDate, requestNote: vacation.notes,
       })
       if (result.error) return { data: null, error: result.error }
-      const id = result.data?.vacation_insert?.id
+      const id = result.data?.vacation?.id
       return id ? refetchVacation(id) : { data: null, error: { code: 'MISSING_MUTATION_KEY', message: 'أُرسل الطلب دون معرّف سجل لإعادة تحميله.' } }
     }
     if (!managerRole(session.data.role)) return { data: null, error: { code: 'ROLE_NOT_ALLOWED', message: 'لا يمكن لهذا الحساب إنشاء طلب إجازة.' } }
-    const employee = await employeeService.getEmployee(vacation.employeeId)
-    if (employee.error || !employee.data?.accountUid) return { data: null, error: employee.error ?? { code: 'EMPLOYEE_UID_MISSING', message: 'ملف الموظف غير مرتبط بحساب مصادقة.' } }
-    const result = await runMutation<{ vacation_insert?: { id: string } }, { employeeUid: string; vacationType: string; startDate: string; endDate: string; requestNote?: string }>('CreateAdminVacationRequest', {
-      employeeUid: employee.data.accountUid, vacationType: vacationTypeCode(vacation.type), startDate: vacation.startDate, endDate: vacation.endDate, requestNote: vacation.notes,
+    const result = await runMutation<{ vacation?: { id: string } }, { employeeCode: string; vacationType: string; startDate: string; endDate: string; requestNote?: string }>('CreateAdminVacationRequest', {
+      employeeCode: vacation.employeeId, vacationType: vacationTypeCode(vacation.type), startDate: vacation.startDate, endDate: vacation.endDate, requestNote: vacation.notes,
     })
     if (result.error) return { data: null, error: result.error }
-    const id = result.data?.vacation_insert?.id
+    const id = result.data?.vacation?.id
     return id ? refetchVacation(id) : { data: null, error: { code: 'MISSING_MUTATION_KEY', message: 'أُرسل الطلب دون معرّف سجل لإعادة تحميله.' } }
   },
   approveVacation: async (id: string): Promise<ApiResult<Vacation>> => {
@@ -402,6 +543,10 @@ export const vacationService = {
     })
     return result.error ? { data: null, error: result.error } : refetchVacation(id)
   },
+  deleteVacation: async (id: string): Promise<ApiResult<void>> => {
+    const result = await runMutation<{ deleted?: number }, { id: string }>('DeleteVacation', { id })
+    return result.error ? { data: null, error: result.error } : { data: undefined, error: null }
+  },
 }
 
 async function loadHolidayRange(fromDate: string, toDate: string): Promise<ApiResult<OfficialHoliday[]>> {
@@ -419,12 +564,12 @@ export const holidayService = {
   getOfficialHolidays: (year = new Date().getFullYear()) => loadHolidayRange(yearRange(year).fromDate, yearRange(year).toDate),
   getOfficialHolidaysInRange: loadHolidayRange,
   createHoliday: async (holiday: Omit<OfficialHoliday, 'id'>): Promise<ApiResult<OfficialHoliday>> => {
-    const result = await runMutation<{ officialHoliday_insert?: { id: string } }, { holidayName: string; holidayDate: string; category: string; announcementSource?: string; sourceUrl?: string; confirmationStatus: string; notes?: string }>('CreateOfficialHoliday', {
+    const result = await runMutation<{ officialHoliday?: { id: string } }, { holidayName: string; holidayDate: string; category: string; announcementSource?: string; sourceUrl?: string; confirmationStatus: string; notes?: string }>('CreateOfficialHoliday', {
       holidayName: holiday.name, holidayDate: holiday.date, category: holidayCategoryCode(holiday.category),
       announcementSource: holiday.announcementSource, sourceUrl: holiday.sourceUrl, confirmationStatus: holiday.confirmed ? 'CONFIRMED' : 'PENDING', notes: holiday.notes,
     })
     if (result.error) return { data: null, error: result.error }
-    const id = result.data?.officialHoliday_insert?.id
+    const id = result.data?.officialHoliday?.id
     return id ? refetchHoliday(id) : { data: null, error: { code: 'MISSING_MUTATION_KEY', message: 'أُرسلت العطلة دون معرّف سجل لإعادة تحميلها.' } }
   },
   updateHoliday: async (id: string, holiday: Partial<OfficialHoliday>): Promise<ApiResult<OfficialHoliday>> => {
@@ -496,10 +641,36 @@ export const accessService = {
   },
   grantModeratorAccess: async (moderatorEmail: string, moderatorUid: string): Promise<ApiResult<import('../types').ModeratorAccess>> => {
     if (!moderatorUid.trim() || !moderatorEmail.trim()) return { data: null, error: { code: 'MISSING_IDENTITY', message: 'أدخل البريد الإلكتروني وFirebase UID للحساب الموجود.' } }
-    const result = await grantModerator(moderatorEmail, moderatorUid)
-    return result.error ? { data: null, error: result.error } : { data: result.data, error: null }
+    return changeModeratorAccess(moderatorEmail, moderatorUid, true)
   },
-  revokeModeratorAccess: (moderatorId: string) => revokeModerator(moderatorId),
+  revokeModeratorAccess: async (moderatorId: string): Promise<ApiResult<void>> => {
+    const moderators = await accessService.getModerators()
+    if (moderators.error) return { data: null, error: moderators.error }
+    const target = moderators.data?.find(item => item.id === moderatorId)
+    if (!target) return { data: null, error: { code: 'NOT_FOUND', message: 'لم يُعثر على حساب المشرف.' } }
+    const result = await changeModeratorAccess(target.email, moderatorId, false)
+    return result.error ? { data: null, error: result.error } : { data: undefined, error: null }
+  },
+}
+
+async function changeModeratorAccess(email: string, uid: string, enabled: boolean): Promise<ApiResult<import('../types').ModeratorAccess>> {
+  if (!firebaseFunctions) return { data: null, error: { code: 'FUNCTIONS_NOT_CONFIGURED', message: 'خدمة Firebase Functions غير مهيأة لتحديث صلاحيات المشرف.' } }
+  const normalizedEmail = email.trim().toLowerCase()
+  const call = httpsCallable<{ uid: string; email: string; enabled: boolean }, { uid: string; email: string; status: string }>(firebaseFunctions, 'setModeratorAccess')
+  try {
+    await call({ uid, email: normalizedEmail, enabled })
+  } catch (error) { return { data: null, error: firebaseError(error) } }
+  const result = await runMutation<{ moderator?: { firebaseUid: string; email: string; status: string; grantedAt: string } }, { firebaseUid: string; email: string; enabled: boolean }>(
+    'SaveModeratorAccess', { firebaseUid: uid, email: normalizedEmail, enabled },
+  )
+  if (result.error) {
+    try { await call({ uid, email: normalizedEmail, enabled: !enabled }) } catch { /* report the original persistence error */ }
+    return { data: null, error: result.error }
+  }
+  return { data: {
+    id: uid, email: normalizedEmail, status: enabled ? 'active' : 'revoked',
+    grantedAt: result.data?.moderator?.grantedAt ?? new Date().toISOString(),
+  }, error: null }
 }
 
 export const auditService = {
@@ -520,8 +691,14 @@ export const auditService = {
 
 type MonthlyReportRow = { reportYear: number; reportMonth: number; storagePath?: string | null; generatedAt?: string | null }
 export const monthlyReportService = {
-  getSchedule: () => blockedByTrustedBackend<import('../types').MonthlyReportSchedule>('التوليد والتوزيع الشهري التلقائي يتطلبان Cloud Scheduler ووظيفة خلفية.'),
-  updateSchedule: (_schedule: import('../types').MonthlyReportSchedule) => blockedByTrustedBackend<import('../types').MonthlyReportSchedule>('تغيير جدول التقارير يتطلب خدمة إدارية موثوقة.'),
+  getSchedule: async (): Promise<ApiResult<import('../types').MonthlyReportSchedule>> => ({
+    data: { enabled: true, cadence: 'monthly', generationWindow: 'after-month-close', recipientRole: 'moderator', formats: ['csv'] },
+    error: null,
+  }),
+  updateSchedule: async (_schedule: import('../types').MonthlyReportSchedule): Promise<ApiResult<import('../types').MonthlyReportSchedule>> => ({
+    data: null,
+    error: { code: 'SCHEDULE_MANAGED_BY_BACKEND', message: 'يُنشأ التقرير تلقائياً في أول يوم من كل شهر. تغيير موعد Cloud Scheduler يتم من إعدادات Firebase Functions.' },
+  }),
   listReports: async (): Promise<ApiResult<import('../types').MonthlyReportArchiveItem[]>> => {
     const result = await runQuery<RowCollection<MonthlyReportRow>, Record<string, never>>('ListMonthlyReports', {})
     if (result.error) return { data: null, error: result.error }
@@ -536,9 +713,9 @@ export const monthlyReportService = {
   downloadReport: async (item: import('../types').MonthlyReportArchiveItem): Promise<ApiResult<string>> => {
     if (!item.storagePath) return { data: null, error: { code: 'REPORT_FILE_NOT_READY', message: 'لم يُرفق ملف تنزيل بهذا التقرير بعد.' } }
     if (!item.storagePath.startsWith('monthly-reports/')) return { data: null, error: { code: 'INVALID_REPORT_PATH', message: 'مسار التقرير غير صالح.' } }
-    if (!firebaseApp) return { data: null, error: { code: 'FIREBASE_NOT_CONFIGURED', message: 'إعداد Firebase غير مكتمل.' } }
+    if (!firebaseStorage || !firebaseApp) return { data: null, error: { code: 'FIREBASE_NOT_CONFIGURED', message: 'إعداد Firebase غير مكتمل.' } }
     try {
-      const bytes = await getBytes(ref(getStorage(firebaseApp), item.storagePath))
+      const bytes = await getBytes(ref(firebaseStorage, item.storagePath))
       const contentType = item.storagePath.toLocaleLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/csv;charset=utf-8'
       const objectUrl = URL.createObjectURL(new Blob([bytes], { type: contentType }))
       return { data: objectUrl, error: null }

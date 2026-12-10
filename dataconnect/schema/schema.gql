@@ -1,0 +1,119 @@
+type Employee @table(name: "employees") {
+  id: UUID! @default(expr: "uuidV4()")
+  firebaseUid: String @unique
+  employeeCode: String! @unique
+  fullName: String!
+  email: String!
+  department: String
+  isActive: Boolean! @default(value: true)
+  deviceStatus: String! @default(value: "unknown")
+  createdAt: Timestamp! @default(expr: "request.time")
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type Device @table(name: "devices") {
+  id: UUID! @default(expr: "uuidV4()")
+  employeeFirebaseUid: String! @index
+  label: String
+  platform: String
+  status: String! @default(value: "unassigned")
+  lastSeenAt: Timestamp
+  createdAt: Timestamp! @default(expr: "request.time")
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type Attendance @table(name: "attendances") @unique(fields: ["employeeCode", "workDate"]) @index(fields: ["workDate", "employeeCode"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  employeeFirebaseUid: String @index
+  employeeCode: String!
+  employeeName: String!
+  workDate: Date!
+  checkInAt: Timestamp
+  checkOutAt: Timestamp
+  checkInLatitude: Float
+  checkInLongitude: Float
+  checkOutLatitude: Float
+  checkOutLongitude: Float
+  status: String! @default(value: "ABSENT")
+  locationCheckStatus: String! @default(value: "UNKNOWN")
+  updatedByUid: String
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type Vacation @table(name: "vacations") @index(fields: ["employeeFirebaseUid", "startDate"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  employeeFirebaseUid: String @index
+  employeeCode: String!
+  employeeName: String!
+  vacationType: String!
+  startDate: Date!
+  endDate: Date!
+  totalDays: Int! @default(value: 0)
+  status: String! @default(value: "PENDING")
+  requestNote: String
+  decisionNote: String
+  createdByUid: String!
+  createdAt: Timestamp! @default(expr: "request.time")
+  reviewedByUid: String
+  reviewedAt: Timestamp
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type OfficialHoliday @table(name: "official_holidays") @unique(fields: ["holidayDate", "holidayName"]) @index(fields: ["holidayDate", "confirmationStatus"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  holidayName: String!
+  holidayDate: Date!
+  category: String!
+  announcementSource: String
+  sourceUrl: String
+  confirmationStatus: String! @default(value: "PENDING")
+  notes: String
+  createdByUid: String!
+  createdAt: Timestamp! @default(expr: "request.time")
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type WeeklyHolidayRule @table(name: "weekly_holiday_rules", key: "weekday") {
+  weekday: Int!
+  label: String!
+  isEnabled: Boolean! @default(value: false)
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type WorkLocation @table(name: "work_locations", key: "locationKey") {
+  locationKey: String! @default(value: "primary")
+  locationName: String!
+  latitude: Float!
+  longitude: Float!
+  radiusMeters: Int! @default(value: 600)
+  isActive: Boolean! @default(value: true)
+  updatedByUid: String!
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type ModeratorAccess @table(name: "moderator_access", key: "firebaseUid") {
+  firebaseUid: String!
+  email: String! @unique
+  status: String! @default(value: "ACTIVE")
+  grantedByUid: String!
+  grantedAt: Timestamp! @default(expr: "request.time")
+  updatedAt: Timestamp! @default(expr: "request.time")
+}
+
+type AdminLog @table(name: "admin_logs") @index(fields: ["createdAt"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  actorUid: String!
+  action: String!
+  previousValue: String
+  newValue: String
+  createdAt: Timestamp! @default(expr: "request.time")
+}
+
+type MonthlyReport @table(name: "monthly_reports", key: ["reportYear", "reportMonth"]) {
+  reportYear: Int!
+  reportMonth: Int!
+  storagePath: String
+  generatedAt: Timestamp!
+  generationStatus: String! @default(value: "COMPLETED")
+  recordCount: Int! @default(value: 0)
+}

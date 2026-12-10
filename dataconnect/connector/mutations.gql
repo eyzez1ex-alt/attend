@@ -1,0 +1,324 @@
+mutation CreateEmployee($employeeCode: String!, $firebaseUid: String, $fullName: String!, $email: String!, $department: String, $isActive: Boolean!, $deviceStatus: String!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  employee: _executeReturningFirst(
+    sql: """
+      INSERT INTO employees (employee_code, firebase_uid, full_name, email, department, is_active, device_status, created_at, updated_at)
+      SELECT $1, NULLIF($2, ''), $3, lower($4), NULLIF($5, ''), $6, $7, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      WHERE $1 ~ '^[0-9]{5}$' AND length(trim($3)) >= 2
+      RETURNING employee_code AS "employeeCode", firebase_uid AS "firebaseUid", full_name AS "fullName",
+                email, department, is_active AS "isActive", device_status AS "deviceStatus"
+    """,
+    params: [$employeeCode, $firebaseUid, $fullName, $email, $department, $isActive, $deviceStatus]
+  ) @check(expr: "this != null", message: "رقم الموظف يجب أن يتكون من خمسة أرقام والاسم مطلوب.")
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, 'EMPLOYEE_SAVED', $2, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $employeeCode]
+  )
+}
+
+mutation UpdateEmployee($existingCode: String!, $employeeCode: String!, $firebaseUid: String, $fullName: String!, $email: String!, $department: String, $isActive: Boolean!, $deviceStatus: String!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  employee: _executeReturningFirst(
+    sql: """
+      UPDATE employees SET firebase_uid = NULLIF($2, ''), full_name = $3, email = lower($4),
+        department = NULLIF($5, ''), is_active = $6, device_status = $7, updated_at = CURRENT_TIMESTAMP
+      WHERE employee_code = $1 AND $1 ~ '^[0-9]{5}$' AND length(trim($3)) >= 2
+      RETURNING employee_code AS "employeeCode", firebase_uid AS "firebaseUid", full_name AS "fullName",
+                email, department, is_active AS "isActive", device_status AS "deviceStatus"
+    """,
+    params: [$existingCode, $firebaseUid, $fullName, $email, $department, $isActive, $deviceStatus]
+  ) @check(expr: "this != null", message: "لم يُعثر على الموظف أو بياناته غير صالحة.")
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, previous_value, new_value, created_at) VALUES ($1, 'EMPLOYEE_UPDATED', $2, $3, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $existingCode, $employeeCode]
+  )
+}
+
+mutation DeleteEmployee($employeeCode: String!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  deleted: _execute(
+    sql: """
+      WITH removed AS (
+        DELETE FROM employees WHERE employee_code = $1 RETURNING employee_code, full_name
+      )
+      INSERT INTO admin_logs (actor_uid, action, previous_value, created_at)
+      SELECT $2, 'EMPLOYEE_DELETED', full_name || ' · ' || employee_code, CURRENT_TIMESTAMP FROM removed
+    """,
+    params: [$employeeCode, {_expr: "auth.uid"}]
+  ) @check(expr: "this == 1", message: "لم يُعثر على ملف الموظف.")
+}
+
+mutation UpdateAttendance($employeeCode: String!, $workDate: Date!, $checkInAt: Timestamp, $checkOutAt: Timestamp, $status: String!, $locationCheckStatus: String!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  attendance: _executeReturningFirst(
+    sql: """
+      WITH previous_record AS (
+        SELECT status, check_in_at, check_out_at FROM attendances WHERE employee_code = $1 AND work_date = $2
+      ), changed_record AS (
+      INSERT INTO attendances (employee_firebase_uid, employee_code, employee_name, work_date,
+        check_in_at, check_out_at, status, location_check_status, updated_by_uid, updated_at)
+      SELECT e.firebase_uid, e.employee_code, e.full_name, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP
+      FROM employees e WHERE e.employee_code = $1
+      ON CONFLICT (employee_code, work_date) DO UPDATE SET
+        employee_code = EXCLUDED.employee_code, employee_name = EXCLUDED.employee_name,
+        check_in_at = EXCLUDED.check_in_at, check_out_at = EXCLUDED.check_out_at,
+        status = EXCLUDED.status, location_check_status = EXCLUDED.location_check_status,
+        updated_by_uid = EXCLUDED.updated_by_uid, updated_at = CURRENT_TIMESTAMP
+      RETURNING employee_firebase_uid AS "employeeFirebaseUid", employee_code AS "employeeCode",
+        employee_name AS "employeeName", work_date AS "workDate", check_in_at AS "checkInAt",
+        check_out_at AS "checkOutAt", status, location_check_status AS "locationCheckStatus"
+      ), audit_record AS (
+        INSERT INTO admin_logs (actor_uid, action, previous_value, new_value, created_at)
+        SELECT $7, 'ATTENDANCE_UPDATED',
+          COALESCE((SELECT concat_ws(' · ', status,
+            COALESCE(to_char(check_in_at AT TIME ZONE 'Africa/Cairo', 'HH24:MI'), '—'),
+            COALESCE(to_char(check_out_at AT TIME ZONE 'Africa/Cairo', 'HH24:MI'), '—')) FROM previous_record), 'NO_PRIOR_RECORD'),
+          (SELECT concat_ws(' · ', status,
+            COALESCE(to_char("checkInAt" AT TIME ZONE 'Africa/Cairo', 'HH24:MI'), '—'),
+            COALESCE(to_char("checkOutAt" AT TIME ZONE 'Africa/Cairo', 'HH24:MI'), '—')) FROM changed_record),
+          CURRENT_TIMESTAMP
+        RETURNING id
+      )
+      SELECT * FROM changed_record
+    """,
+    params: [$employeeCode, $workDate, $checkInAt, $checkOutAt, $status, $locationCheckStatus, {_expr: "auth.uid"}]
+  ) @check(expr: "this != null", message: "تعذر حفظ السجل. تأكد من وجود الموظف.")
+}
+
+mutation CreateVacationRequest($vacationType: String!, $startDate: Date!, $endDate: Date!, $requestNote: String) @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") @transaction {
+  vacation: _executeReturningFirst(
+    sql: """
+      INSERT INTO vacations (employee_firebase_uid, employee_code, employee_name, vacation_type,
+        start_date, end_date, total_days, status, request_note, created_by_uid, created_at, updated_at)
+      SELECT e.firebase_uid, e.employee_code, e.full_name, $1, $2, $3, ($3 - $2 + 1), 'PENDING',
+        $4, e.firebase_uid, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      FROM employees e WHERE e.firebase_uid = $5 AND e.is_active = true AND e.employee_code = $6 AND $3 >= $2
+      RETURNING id
+    """,
+    params: [$vacationType, $startDate, $endDate, $requestNote, {_expr: "auth.uid"}, {_expr: "auth.token.employeeCode"}]
+  ) @check(expr: "this != null", message: "تعذر إنشاء الطلب. تحقق من ملف الموظف وتواريخ الإجازة.")
+}
+
+mutation CreateAdminVacationRequest($employeeCode: String!, $vacationType: String!, $startDate: Date!, $endDate: Date!, $requestNote: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  vacation: _executeReturningFirst(
+    sql: """
+      INSERT INTO vacations (employee_firebase_uid, employee_code, employee_name, vacation_type,
+        start_date, end_date, total_days, status, request_note, created_by_uid, created_at, updated_at)
+      SELECT e.firebase_uid, e.employee_code, e.full_name, $2, $3, $4, ($4 - $3 + 1), 'PENDING',
+        $5, $6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      FROM employees e WHERE e.employee_code = $1 AND e.is_active = true AND $4 >= $3
+      RETURNING id
+    """,
+    params: [$employeeCode, $vacationType, $startDate, $endDate, $requestNote, {_expr: "auth.uid"}]
+  ) @check(expr: "this != null", message: "تعذر إنشاء الطلب. تحقق من ملف الموظف وتواريخ الإجازة.")
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, 'VACATION_CREATED_BY_ADMIN', $2, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $employeeCode]
+  )
+}
+
+mutation DeleteVacation($id: UUID!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  deleted: _execute(
+    sql: "WITH removed AS (DELETE FROM vacations WHERE id = $1 RETURNING employee_name, employee_code, vacation_type, start_date, end_date) INSERT INTO admin_logs (actor_uid, action, previous_value, created_at) SELECT $2, 'VACATION_DELETED', employee_name || ' · ' || employee_code || ' · ' || vacation_type || ' · ' || start_date || ' — ' || end_date, CURRENT_TIMESTAMP FROM removed",
+    params: [$id, {_expr: "auth.uid"}]
+  ) @check(expr: "this == 1", message: "لم يُعثر على طلب الإجازة.")
+}
+
+mutation UpdateVacationRequest($id: UUID!, $vacationType: String!, $startDate: Date!, $endDate: Date!, $requestNote: String) @auth(expr: "auth.token.email_verified == true && (auth.token.role == 'employee' || auth.token.role == 'moderator' || auth.token.email == 'yusufgibrel3@gmail.com')") @transaction {
+  vacation: _executeReturningFirst(
+    sql: """
+      UPDATE vacations SET vacation_type = $2, start_date = $3, end_date = $4,
+        total_days = ($4 - $3 + 1), request_note = $5, updated_at = CURRENT_TIMESTAMP
+      WHERE id = $1 AND $4 >= $3 AND status = 'PENDING'
+        AND (employee_firebase_uid = $6 OR $7 = true)
+      RETURNING id
+    """,
+    params: [$id, $vacationType, $startDate, $endDate, $requestNote, {_expr: "auth.uid"}, {_expr: "auth.token.role == 'moderator' || auth.token.email == 'yusufgibrel3@gmail.com'"}]
+  ) @check(expr: "this != null", message: "تعذر تعديل الطلب أو لم يعد في حالة انتظار.")
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, 'VACATION_UPDATED', $2, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $id]
+  )
+}
+
+mutation ApproveVacation($id: UUID!, $decisionNote: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  vacation: _executeReturningFirst(
+    sql: "UPDATE vacations SET status = 'APPROVED', decision_note = $2, reviewed_by_uid = $3, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND status = 'PENDING' RETURNING id",
+    params: [$id, $decisionNote, {_expr: "auth.uid"}]
+  ) @check(expr: "this != null", message: "الطلب غير موجود أو تمت مراجعته من قبل.")
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, 'VACATION_APPROVED', $2, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $id]
+  )
+}
+
+mutation RejectVacation($id: UUID!, $decisionNote: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  vacation: _executeReturningFirst(
+    sql: "UPDATE vacations SET status = 'REJECTED', decision_note = $2, reviewed_by_uid = $3, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND status = 'PENDING' RETURNING id",
+    params: [$id, $decisionNote, {_expr: "auth.uid"}]
+  ) @check(expr: "this != null", message: "الطلب غير موجود أو تمت مراجعته من قبل.")
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, 'VACATION_REJECTED', $2, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $id]
+  )
+}
+
+mutation CreateOfficialHoliday($holidayName: String!, $holidayDate: Date!, $category: String!, $announcementSource: String, $sourceUrl: String, $confirmationStatus: String!, $notes: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  officialHoliday: _executeReturningFirst(
+    sql: "INSERT INTO official_holidays (holiday_name, holiday_date, category, announcement_source, source_url, confirmation_status, notes, created_by_uid, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id",
+    params: [$holidayName, $holidayDate, $category, $announcementSource, $sourceUrl, $confirmationStatus, $notes, {_expr: "auth.uid"}]
+  )
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, 'HOLIDAY_CREATED', $2, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $holidayName]
+  )
+}
+
+mutation UpdateOfficialHoliday($id: UUID!, $holidayName: String!, $holidayDate: Date!, $category: String!, $announcementSource: String, $sourceUrl: String, $confirmationStatus: String!, $notes: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  officialHoliday: _executeReturningFirst(
+    sql: "UPDATE official_holidays SET holiday_name = $2, holiday_date = $3, category = $4, announcement_source = $5, source_url = $6, confirmation_status = $7, notes = $8, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING id",
+    params: [$id, $holidayName, $holidayDate, $category, $announcementSource, $sourceUrl, $confirmationStatus, $notes]
+  ) @check(expr: "this != null", message: "لم يُعثر على العطلة.")
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, 'HOLIDAY_UPDATED', $2, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $holidayName]
+  )
+}
+
+mutation DeleteOfficialHoliday($id: UUID!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  deleted: _execute(
+    sql: "WITH removed AS (DELETE FROM official_holidays WHERE id = $1 RETURNING holiday_name) INSERT INTO admin_logs (actor_uid, action, previous_value, created_at) SELECT $2, 'HOLIDAY_DELETED', holiday_name, CURRENT_TIMESTAMP FROM removed",
+    params: [$id, {_expr: "auth.uid"}]
+  )
+}
+
+mutation SaveWeeklyHolidayRules($weekdays: [Int!]!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  rulesSaved: _execute(
+    sql: """
+      INSERT INTO weekly_holiday_rules (weekday, label, is_enabled, updated_at)
+      SELECT days.weekday, days.label, days.weekday = ANY($1::integer[]), CURRENT_TIMESTAMP
+      FROM (VALUES (0, 'الأحد'), (1, 'الإثنين'), (2, 'الثلاثاء'), (3, 'الأربعاء'), (4, 'الخميس'), (5, 'الجمعة'), (6, 'السبت')) AS days(weekday, label)
+      ON CONFLICT (weekday) DO UPDATE SET label = EXCLUDED.label, is_enabled = EXCLUDED.is_enabled, updated_at = CURRENT_TIMESTAMP
+    """,
+    params: [$weekdays]
+  )
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, 'WEEKLY_HOLIDAY_RULES_UPDATED', $2, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $weekdays]
+  )
+}
+
+mutation SaveWorkLocation($locationName: String!, $latitude: Float!, $longitude: Float!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  workLocation: _executeReturningFirst(
+    sql: """
+      INSERT INTO work_locations (location_key, location_name, latitude, longitude, radius_meters, is_active, updated_by_uid, updated_at)
+      VALUES ('primary', $1, $2, $3, 600, true, $4, CURRENT_TIMESTAMP)
+      ON CONFLICT (location_key) DO UPDATE SET location_name = EXCLUDED.location_name, latitude = EXCLUDED.latitude,
+        longitude = EXCLUDED.longitude, radius_meters = 600, is_active = true, updated_by_uid = EXCLUDED.updated_by_uid,
+        updated_at = CURRENT_TIMESTAMP
+      RETURNING location_key AS "locationKey"
+    """,
+    params: [$locationName, $latitude, $longitude, {_expr: "auth.uid"}]
+  )
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, 'WORK_LOCATION_UPDATED', $2, CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $locationName]
+  )
+}
+
+mutation SaveModeratorAccess($firebaseUid: String!, $email: String!, $enabled: Boolean!) @auth(expr: "auth.token.email_verified == true && auth.token.email == 'yusufgibrel3@gmail.com'") @transaction {
+  moderator: _executeReturningFirst(
+    sql: """
+      INSERT INTO moderator_access (firebase_uid, email, status, granted_by_uid, granted_at, updated_at)
+      VALUES ($1, lower($2), CASE WHEN $3 THEN 'ACTIVE' ELSE 'REVOKED' END, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      ON CONFLICT (firebase_uid) DO UPDATE SET email = lower($2), status = CASE WHEN $3 THEN 'ACTIVE' ELSE 'REVOKED' END,
+        granted_by_uid = $4, granted_at = CASE WHEN $3 THEN CURRENT_TIMESTAMP ELSE moderator_access.granted_at END,
+        updated_at = CURRENT_TIMESTAMP
+      RETURNING firebase_uid AS "firebaseUid", email, status, granted_at AS "grantedAt"
+    """,
+    params: [$firebaseUid, $email, $enabled, {_expr: "auth.uid"}]
+  )
+  _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, new_value, created_at) VALUES ($1, CASE WHEN $2 THEN 'MODERATOR_GRANTED' ELSE 'MODERATOR_REVOKED' END, lower($3), CURRENT_TIMESTAMP)",
+    params: [{_expr: "auth.uid"}, $enabled, $email]
+  )
+}
+
+# Check-in and check-out use PostgreSQL transactions. The database itself checks
+# the fixed 600m radius, the registered employee UID/code, and the check order.
+mutation RegisterCheckIn($latitude: Float!, $longitude: Float!) @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") @transaction {
+  query @redact {
+    employee: _selectFirst(sql: "SELECT employee_code FROM employees WHERE firebase_uid = $1 AND employee_code = $2 AND is_active = true LIMIT 1", params: [{_expr: "auth.uid"}, {_expr: "auth.token.employeeCode"}])
+      @check(expr: "this != null", message: "ملف الموظف غير موجود أو غير نشط.")
+    geofence: _selectFirst(
+      sql: """
+        SELECT (radius_meters = 600 AND 6371000 * 2 * asin(sqrt(LEAST(1,
+          power(sin(radians($1 - latitude) / 2), 2) + cos(radians(latitude)) * cos(radians($1)) * power(sin(radians($2 - longitude) / 2), 2)
+        ))) <= 600) AS allowed
+        FROM work_locations WHERE location_key = 'primary' AND is_active = true LIMIT 1
+      """,
+      params: [$latitude, $longitude]
+    ) @check(expr: "this != null && this.allowed == true", message: "أنت خارج نطاق الحضور البالغ 600 متر أو لم يُضبط موقع العمل.")
+    existing: _selectFirst(sql: "SELECT check_in_at AS \"checkInAt\" FROM attendances WHERE employee_firebase_uid = $1 AND work_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Cairo')::date LIMIT 1", params: [{_expr: "auth.uid"}])
+      @check(expr: "this == null || this.checkInAt == null", message: "تم تسجيل الحضور اليوم بالفعل.")
+  }
+  attendance: _executeReturningFirst(
+    sql: """
+      INSERT INTO attendances (employee_firebase_uid, employee_code, employee_name, work_date, check_in_at,
+        check_in_latitude, check_in_longitude, status, location_check_status, updated_at)
+      SELECT e.firebase_uid, e.employee_code, e.full_name, (CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Cairo')::date,
+        CURRENT_TIMESTAMP, $2, $3, 'PRESENT', 'INSIDE', CURRENT_TIMESTAMP
+      FROM employees e WHERE e.firebase_uid = $1 AND e.employee_code = $4 AND e.is_active = true
+      ON CONFLICT (employee_code, work_date) DO UPDATE SET
+        check_in_at = EXCLUDED.check_in_at, check_in_latitude = EXCLUDED.check_in_latitude,
+        check_in_longitude = EXCLUDED.check_in_longitude, status = 'PRESENT',
+        location_check_status = 'INSIDE', updated_at = CURRENT_TIMESTAMP
+      WHERE attendances.check_in_at IS NULL
+      RETURNING employee_firebase_uid AS "employeeFirebaseUid", employee_code AS "employeeCode",
+        employee_name AS "employeeName", work_date AS "workDate", check_in_at AS "checkInAt",
+        check_out_at AS "checkOutAt", status, location_check_status AS "locationCheckStatus"
+    """,
+    params: [{_expr: "auth.uid"}, $latitude, $longitude, {_expr: "auth.token.employeeCode"}]
+  ) @check(expr: "this != null", message: "تعذر تسجيل الحضور. أعد تحميل الصفحة وحاول مرة أخرى.")
+}
+
+mutation RegisterCheckOut($latitude: Float!, $longitude: Float!) @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") @transaction {
+  query @redact {
+    employee: _selectFirst(sql: "SELECT employee_code FROM employees WHERE firebase_uid = $1 AND employee_code = $2 AND is_active = true LIMIT 1", params: [{_expr: "auth.uid"}, {_expr: "auth.token.employeeCode"}])
+      @check(expr: "this != null", message: "ملف الموظف غير موجود أو غير نشط.")
+    geofence: _selectFirst(
+      sql: """
+        SELECT (radius_meters = 600 AND 6371000 * 2 * asin(sqrt(LEAST(1,
+          power(sin(radians($1 - latitude) / 2), 2) + cos(radians(latitude)) * cos(radians($1)) * power(sin(radians($2 - longitude) / 2), 2)
+        ))) <= 600) AS allowed
+        FROM work_locations WHERE location_key = 'primary' AND is_active = true LIMIT 1
+      """,
+      params: [$latitude, $longitude]
+    ) @check(expr: "this != null && this.allowed == true", message: "أنت خارج نطاق الحضور البالغ 600 متر أو لم يُضبط موقع العمل.")
+    existing: _selectFirst(sql: "SELECT check_in_at AS \"checkInAt\", check_out_at AS \"checkOutAt\" FROM attendances WHERE employee_firebase_uid = $1 AND work_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Cairo')::date LIMIT 1", params: [{_expr: "auth.uid"}])
+      @check(expr: "this != null && this.checkInAt != null && this.checkOutAt == null", message: "يجب تسجيل الحضور أولاً، أو تم تسجيل الانصراف بالفعل.")
+  }
+  attendance: _executeReturningFirst(
+    sql: """
+      UPDATE attendances SET check_out_at = CURRENT_TIMESTAMP, check_out_latitude = $2,
+        check_out_longitude = $3, location_check_status = 'INSIDE', updated_at = CURRENT_TIMESTAMP
+      WHERE employee_firebase_uid = $1 AND employee_code = $4
+        AND work_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Cairo')::date
+        AND check_in_at IS NOT NULL AND check_out_at IS NULL
+      RETURNING employee_firebase_uid AS "employeeFirebaseUid", employee_code AS "employeeCode",
+        employee_name AS "employeeName", work_date AS "workDate", check_in_at AS "checkInAt",
+        check_out_at AS "checkOutAt", status, location_check_status AS "locationCheckStatus"
+    """,
+    params: [{_expr: "auth.uid"}, $latitude, $longitude, {_expr: "auth.token.employeeCode"}]
+  ) @check(expr: "this != null", message: "تعذر تسجيل الانصراف. أعد تحميل الصفحة وحاول مرة أخرى.")
+}
+
+mutation SaveMonthlyReportArchive($reportYear: Int!, $reportMonth: Int!, $storagePath: String!, $recordCount: Int!) @auth(level: NO_ACCESS) @transaction {
+  report: _executeReturningFirst(
+    sql: """
+      INSERT INTO monthly_reports (report_year, report_month, storage_path, generated_at, generation_status, record_count)
+      VALUES ($1, $2, $3, CURRENT_TIMESTAMP, 'COMPLETED', $4)
+      ON CONFLICT (report_year, report_month) DO UPDATE SET storage_path = EXCLUDED.storage_path,
+        generated_at = CURRENT_TIMESTAMP, generation_status = 'COMPLETED', record_count = EXCLUDED.record_count
+      RETURNING report_year AS "reportYear", report_month AS "reportMonth", storage_path AS "storagePath",
+        generated_at AS "generatedAt", generation_status AS "generationStatus", record_count AS "recordCount"
+    """,
+    params: [$reportYear, $reportMonth, $storagePath, $recordCount]
+  )
+}

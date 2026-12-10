@@ -1,0 +1,9 @@
+connectorId: attendance
+generate:
+  javascriptSdk:
+    outputDir: ../../src/dataconnect/generated
+    package: "@ru-here/dataconnect-generated"
+  adminNodeSdk:
+    outputDir: ../../functions/dataconnect-generated
+    package: "@ru-here/dataconnect-admin"
+    packageJsonDir: ../../functions

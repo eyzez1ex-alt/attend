@@ -82,7 +82,7 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
       onAttendanceChange(result.data.attendance)
       setCoordinates(null)
       setState('recorded')
-      setMessage(action === 'check-in' ? 'حُفظ الحضور في Firestore بعد إعادة فحص المسافة على الخادم. أعد فحص الموقع قبل الانصراف.' : 'حُفظ الانصراف في Firestore واكتمل اليوم.')
+      setMessage(action === 'check-in' ? 'حُفظ الحضور في PostgreSQL بعد إعادة فحص المسافة على الخادم. أعد فحص الموقع قبل الانصراف.' : 'حُفظ الانصراف في PostgreSQL واكتمل اليوم.')
     } catch {
       setActiveAction(null)
       setState('awaiting-server')

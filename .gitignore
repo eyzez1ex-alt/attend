@@ -6,3 +6,8 @@ dist/
 .env.*
 !.env.example
 firebase-debug.log
+dataconnect-debug.log
+pglite-debug.log
+dataconnect/.dataconnect/
+src/dataconnect/generated/README.md
+src/dataconnect/generated/.guides/
