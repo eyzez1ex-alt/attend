@@ -9,15 +9,28 @@
     "rules": "storage.rules"
   },
   "emulators": {
-    "auth": { "host": "127.0.0.1", "port": 9099 },
+    "auth": {
+      "host": "127.0.0.1",
+      "port": 9099
+    },
     "dataconnect": {
       "host": "127.0.0.1",
       "port": 9399,
       "postgresPort": 5441,
       "dataDir": "dataconnect/.dataconnect/pgliteData"
     },
-    "functions": { "host": "127.0.0.1", "port": 5001 },
-    "storage": { "host": "127.0.0.1", "port": 9199 },
-    "ui": { "enabled": true, "host": "127.0.0.1", "port": 4000 }
+    "functions": {
+      "host": "127.0.0.1",
+      "port": 5001
+    },
+    "storage": {
+      "host": "127.0.0.1",
+      "port": 9199
+    },
+    "ui": {
+      "enabled": true,
+      "host": "127.0.0.1",
+      "port": 4000
+    }
   }
 }
