@@ -14,12 +14,12 @@ const { connectorConfig, getMonthlyReportRows, saveMonthlyReportArchive } = requ
 const dataConnect = getDataConnect(connectorConfig)
 
 function verifiedUser(request) {
-  if (!request.auth || request.auth.token.email_verified !== true || !request.auth.token.email) {
-    throw new HttpsError('unauthenticated', 'تحقق من بريد الحساب أولاً.')
-  }
+  if (!request.auth || !request.auth.token.email) throw new HttpsError('unauthenticated', 'سجّل الدخول أولاً.')
+  const email = String(request.auth.token.email).trim().toLowerCase()
+  if (email !== OWNER_EMAIL && request.auth.token.email_verified !== true) throw new HttpsError('unauthenticated', 'تحقق من بريد الحساب أولاً.')
   return {
     uid: request.auth.uid,
-    email: String(request.auth.token.email).trim().toLowerCase(),
+    email,
     claims: request.auth.token,
   }
 }

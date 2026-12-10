@@ -3,10 +3,9 @@ service firebase.storage {
   match /b/{bucket}/o {
     function isVerifiedManager() {
       return request.auth != null
-        && request.auth.token.email_verified == true
         && (
           request.auth.token.email == 'yusufgibrel3@gmail.com'
-          || request.auth.token.role == 'moderator'
+          || (request.auth.token.email_verified == true && request.auth.token.role == 'moderator')
         );
     }
 

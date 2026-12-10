@@ -1,4 +1,4 @@
-mutation CreateEmployee($employeeCode: String!, $firebaseUid: String, $fullName: String!, $email: String!, $department: String, $isActive: Boolean!, $deviceStatus: String!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation CreateEmployee($employeeCode: String!, $firebaseUid: String, $fullName: String!, $email: String!, $department: String, $isActive: Boolean!, $deviceStatus: String!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   employee: _executeReturningFirst(
     sql: """
       INSERT INTO employees (employee_code, firebase_uid, full_name, email, department, is_active, device_status, created_at, updated_at)
@@ -15,7 +15,7 @@ mutation CreateEmployee($employeeCode: String!, $firebaseUid: String, $fullName:
   )
 }
 
-mutation UpdateEmployee($existingCode: String!, $employeeCode: String!, $firebaseUid: String, $fullName: String!, $email: String!, $department: String, $isActive: Boolean!, $deviceStatus: String!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation UpdateEmployee($existingCode: String!, $employeeCode: String!, $firebaseUid: String, $fullName: String!, $email: String!, $department: String, $isActive: Boolean!, $deviceStatus: String!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   employee: _executeReturningFirst(
     sql: """
       UPDATE employees SET firebase_uid = NULLIF($2, ''), full_name = $3, email = lower($4),
@@ -32,7 +32,7 @@ mutation UpdateEmployee($existingCode: String!, $employeeCode: String!, $firebas
   )
 }
 
-mutation DeleteEmployee($employeeCode: String!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation DeleteEmployee($employeeCode: String!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   deleted: _execute(
     sql: """
       WITH removed AS (
@@ -45,7 +45,7 @@ mutation DeleteEmployee($employeeCode: String!) @auth(expr: "auth.token.email_ve
   ) @check(expr: "this == 1", message: "لم يُعثر على ملف الموظف.")
 }
 
-mutation UpdateAttendance($employeeCode: String!, $workDate: Date!, $checkInAt: Timestamp, $checkOutAt: Timestamp, $status: String!, $locationCheckStatus: String!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation UpdateAttendance($employeeCode: String!, $workDate: Date!, $checkInAt: Timestamp, $checkOutAt: Timestamp, $status: String!, $locationCheckStatus: String!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   attendance: _executeReturningFirst(
     sql: """
       WITH previous_record AS (
@@ -81,7 +81,7 @@ mutation UpdateAttendance($employeeCode: String!, $workDate: Date!, $checkInAt: 
   ) @check(expr: "this != null", message: "تعذر حفظ السجل. تأكد من وجود الموظف.")
 }
 
-mutation CreateVacationRequest($vacationType: String!, $startDate: Date!, $endDate: Date!, $requestNote: String) @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") @transaction {
+mutation CreateVacationRequest($vacationType: String!, $startDate: Date!, $endDate: Date!, $requestNote: String) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && auth.token.role == 'employee'") @transaction {
   vacation: _executeReturningFirst(
     sql: """
       INSERT INTO vacations (employee_firebase_uid, employee_code, employee_name, vacation_type,
@@ -95,7 +95,7 @@ mutation CreateVacationRequest($vacationType: String!, $startDate: Date!, $endDa
   ) @check(expr: "this != null", message: "تعذر إنشاء الطلب. تحقق من ملف الموظف وتواريخ الإجازة.")
 }
 
-mutation CreateAdminVacationRequest($employeeCode: String!, $vacationType: String!, $startDate: Date!, $endDate: Date!, $requestNote: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation CreateAdminVacationRequest($employeeCode: String!, $vacationType: String!, $startDate: Date!, $endDate: Date!, $requestNote: String) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   vacation: _executeReturningFirst(
     sql: """
       INSERT INTO vacations (employee_firebase_uid, employee_code, employee_name, vacation_type,
@@ -113,14 +113,14 @@ mutation CreateAdminVacationRequest($employeeCode: String!, $vacationType: Strin
   )
 }
 
-mutation DeleteVacation($id: UUID!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation DeleteVacation($id: UUID!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   deleted: _execute(
     sql: "WITH removed AS (DELETE FROM vacations WHERE id = $1 RETURNING employee_name, employee_code, vacation_type, start_date, end_date) INSERT INTO admin_logs (actor_uid, action, previous_value, created_at) SELECT $2, 'VACATION_DELETED', employee_name || ' · ' || employee_code || ' · ' || vacation_type || ' · ' || start_date || ' — ' || end_date, CURRENT_TIMESTAMP FROM removed",
     params: [$id, {_expr: "auth.uid"}]
   ) @check(expr: "this == 1", message: "لم يُعثر على طلب الإجازة.")
 }
 
-mutation UpdateVacationRequest($id: UUID!, $vacationType: String!, $startDate: Date!, $endDate: Date!, $requestNote: String) @auth(expr: "auth.token.email_verified == true && (auth.token.role == 'employee' || auth.token.role == 'moderator' || auth.token.email == 'yusufgibrel3@gmail.com')") @transaction {
+mutation UpdateVacationRequest($id: UUID!, $vacationType: String!, $startDate: Date!, $endDate: Date!, $requestNote: String) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.role == 'employee' || auth.token.role == 'moderator' || auth.token.email == 'yusufgibrel3@gmail.com')") @transaction {
   vacation: _executeReturningFirst(
     sql: """
       UPDATE vacations SET vacation_type = $2, start_date = $3, end_date = $4,
@@ -137,7 +137,7 @@ mutation UpdateVacationRequest($id: UUID!, $vacationType: String!, $startDate: D
   )
 }
 
-mutation ApproveVacation($id: UUID!, $decisionNote: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation ApproveVacation($id: UUID!, $decisionNote: String) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   vacation: _executeReturningFirst(
     sql: "UPDATE vacations SET status = 'APPROVED', decision_note = $2, reviewed_by_uid = $3, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND status = 'PENDING' RETURNING id",
     params: [$id, $decisionNote, {_expr: "auth.uid"}]
@@ -148,7 +148,7 @@ mutation ApproveVacation($id: UUID!, $decisionNote: String) @auth(expr: "auth.to
   )
 }
 
-mutation RejectVacation($id: UUID!, $decisionNote: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation RejectVacation($id: UUID!, $decisionNote: String) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   vacation: _executeReturningFirst(
     sql: "UPDATE vacations SET status = 'REJECTED', decision_note = $2, reviewed_by_uid = $3, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND status = 'PENDING' RETURNING id",
     params: [$id, $decisionNote, {_expr: "auth.uid"}]
@@ -159,7 +159,7 @@ mutation RejectVacation($id: UUID!, $decisionNote: String) @auth(expr: "auth.tok
   )
 }
 
-mutation CreateOfficialHoliday($holidayName: String!, $holidayDate: Date!, $category: String!, $announcementSource: String, $sourceUrl: String, $confirmationStatus: String!, $notes: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation CreateOfficialHoliday($holidayName: String!, $holidayDate: Date!, $category: String!, $announcementSource: String, $sourceUrl: String, $confirmationStatus: String!, $notes: String) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   officialHoliday: _executeReturningFirst(
     sql: "INSERT INTO official_holidays (holiday_name, holiday_date, category, announcement_source, source_url, confirmation_status, notes, created_by_uid, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id",
     params: [$holidayName, $holidayDate, $category, $announcementSource, $sourceUrl, $confirmationStatus, $notes, {_expr: "auth.uid"}]
@@ -170,7 +170,7 @@ mutation CreateOfficialHoliday($holidayName: String!, $holidayDate: Date!, $cate
   )
 }
 
-mutation UpdateOfficialHoliday($id: UUID!, $holidayName: String!, $holidayDate: Date!, $category: String!, $announcementSource: String, $sourceUrl: String, $confirmationStatus: String!, $notes: String) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation UpdateOfficialHoliday($id: UUID!, $holidayName: String!, $holidayDate: Date!, $category: String!, $announcementSource: String, $sourceUrl: String, $confirmationStatus: String!, $notes: String) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   officialHoliday: _executeReturningFirst(
     sql: "UPDATE official_holidays SET holiday_name = $2, holiday_date = $3, category = $4, announcement_source = $5, source_url = $6, confirmation_status = $7, notes = $8, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING id",
     params: [$id, $holidayName, $holidayDate, $category, $announcementSource, $sourceUrl, $confirmationStatus, $notes]
@@ -181,14 +181,14 @@ mutation UpdateOfficialHoliday($id: UUID!, $holidayName: String!, $holidayDate: 
   )
 }
 
-mutation DeleteOfficialHoliday($id: UUID!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation DeleteOfficialHoliday($id: UUID!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   deleted: _execute(
     sql: "WITH removed AS (DELETE FROM official_holidays WHERE id = $1 RETURNING holiday_name) INSERT INTO admin_logs (actor_uid, action, previous_value, created_at) SELECT $2, 'HOLIDAY_DELETED', holiday_name, CURRENT_TIMESTAMP FROM removed",
     params: [$id, {_expr: "auth.uid"}]
   )
 }
 
-mutation SaveWeeklyHolidayRules($weekdays: [Int!]!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation SaveWeeklyHolidayRules($weekdays: [Int!]!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   rulesSaved: _execute(
     sql: """
       INSERT INTO weekly_holiday_rules (weekday, label, is_enabled, updated_at)
@@ -204,7 +204,7 @@ mutation SaveWeeklyHolidayRules($weekdays: [Int!]!) @auth(expr: "auth.token.emai
   )
 }
 
-mutation SaveWorkLocation($locationName: String!, $latitude: Float!, $longitude: Float!) @auth(expr: "auth.token.email_verified == true && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+mutation SaveWorkLocation($locationName: String!, $latitude: Float!, $longitude: Float!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   workLocation: _executeReturningFirst(
     sql: """
       INSERT INTO work_locations (location_key, location_name, latitude, longitude, radius_meters, is_active, updated_by_uid, updated_at)
@@ -222,7 +222,7 @@ mutation SaveWorkLocation($locationName: String!, $latitude: Float!, $longitude:
   )
 }
 
-mutation SaveModeratorAccess($firebaseUid: String!, $email: String!, $enabled: Boolean!) @auth(expr: "auth.token.email_verified == true && auth.token.email == 'yusufgibrel3@gmail.com'") @transaction {
+mutation SaveModeratorAccess($firebaseUid: String!, $email: String!, $enabled: Boolean!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && auth.token.email == 'yusufgibrel3@gmail.com'") @transaction {
   moderator: _executeReturningFirst(
     sql: """
       INSERT INTO moderator_access (firebase_uid, email, status, granted_by_uid, granted_at, updated_at)
@@ -242,7 +242,7 @@ mutation SaveModeratorAccess($firebaseUid: String!, $email: String!, $enabled: B
 
 # Check-in and check-out use PostgreSQL transactions. The database itself checks
 # the fixed 600m radius, the registered employee UID/code, and the check order.
-mutation RegisterCheckIn($latitude: Float!, $longitude: Float!) @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") @transaction {
+mutation RegisterCheckIn($latitude: Float!, $longitude: Float!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && auth.token.role == 'employee'") @transaction {
   query @redact {
     employee: _selectFirst(sql: "SELECT employee_code FROM employees WHERE firebase_uid = $1 AND employee_code = $2 AND is_active = true LIMIT 1", params: [{_expr: "auth.uid"}, {_expr: "auth.token.employeeCode"}])
       @check(expr: "this != null", message: "ملف الموظف غير موجود أو غير نشط.")
@@ -278,7 +278,7 @@ mutation RegisterCheckIn($latitude: Float!, $longitude: Float!) @auth(expr: "aut
   ) @check(expr: "this != null", message: "تعذر تسجيل الحضور. أعد تحميل الصفحة وحاول مرة أخرى.")
 }
 
-mutation RegisterCheckOut($latitude: Float!, $longitude: Float!) @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") @transaction {
+mutation RegisterCheckOut($latitude: Float!, $longitude: Float!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && auth.token.role == 'employee'") @transaction {
   query @redact {
     employee: _selectFirst(sql: "SELECT employee_code FROM employees WHERE firebase_uid = $1 AND employee_code = $2 AND is_active = true LIMIT 1", params: [{_expr: "auth.uid"}, {_expr: "auth.token.employeeCode"}])
       @check(expr: "this != null", message: "ملف الموظف غير موجود أو غير نشط.")

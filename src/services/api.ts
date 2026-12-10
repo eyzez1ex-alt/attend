@@ -48,7 +48,7 @@ async function sessionForUser(user: User): Promise<ApiResult<AuthSession>> {
   const token = await user.getIdTokenResult()
   const claims = token.claims
   const email = user.email?.trim().toLocaleLowerCase() ?? ''
-  if (!user.emailVerified) return { data: null, error: { code: 'EMAIL_NOT_VERIFIED', message: 'تحقق من بريد الحساب قبل تسجيل الدخول إلى مساحة النظام.' } }
+  if (email !== MODERATOR_OWNER_EMAIL && !user.emailVerified) return { data: null, error: { code: 'EMAIL_NOT_VERIFIED', message: 'تحقق من بريد الحساب قبل تسجيل الدخول إلى مساحة النظام.' } }
   if (email === MODERATOR_OWNER_EMAIL) return { data: { userId: user.uid, email, role: 'owner' }, error: null }
   const claimRole = claims.role
   let role: SystemRole | null = null
