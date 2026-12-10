@@ -3,10 +3,11 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Suspense } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
-  Activity, BarChart3, Bell, CalendarDays, CalendarRange,
+  Activity, BarChart3, Bell, CalendarDays, CalendarRange, Database,
   ChevronLeft, CircleHelp, Clock3, Fingerprint, Gauge, MapPin, Menu, Moon,
   Settings2, ShieldCheck, Sun, Users, X,
 } from 'lucide-react'
+import { firebaseConfigured } from '../services/firebase'
 
 type Theme = 'light' | 'dark'
 type ShellProps = { theme: Theme; onThemeChange: (theme: Theme) => void; role: 'owner' | 'moderator' | 'employee'; userEmail: string }
@@ -64,9 +65,9 @@ export function AppShell({ theme, onThemeChange, role, userEmail }: ShellProps) 
         </NavLink>)}
       </nav>
       <div className="sidebar-bottom">
-        <div className="api-indicator"><span className="indicator-dot" /><div><strong>خدمة البيانات</strong><small>حسب إعداد Firebase</small></div></div>
+        <div className="api-indicator"><span className="indicator-dot" /><div><strong>Cloud Firestore</strong><small>{firebaseConfigured ? 'مهيأ عبر إعداد Firebase' : 'إعداد Firebase مطلوب'}</small></div></div>
         <button className="nav-link help-link" onClick={() => setShowHelp(v => !v)}><CircleHelp size={18} /><span>مركز المساعدة</span><ChevronLeft className="nav-chevron" size={14} /></button>
-        {showHelp && <div className="help-note">تتطلب سجلات الموظفين إعداد خدمة SQL Connect وصلاحيات الحساب في Firebase.</div>}
+        {showHelp && <div className="help-note">تُحفظ السجلات في Cloud Firestore عند تفعيل قاعدة البيانات ونشر firestore.rules. البيانات مشتركة عبر الحسابات المصرح بها.</div>}
         <button className="profile-row" onClick={() => navigate(isEmployee ? '/employee/profile' : '/admin')}>
           <div className="avatar">{isEmployee ? 'م' : role === 'owner' ? 'م' : 'ش'}</div>
           <div className="profile-copy"><strong>{isEmployee ? 'حساب الموظف' : role === 'owner' ? 'مالك النظام' : 'حساب المشرف'}</strong><span>{userEmail}</span></div>
@@ -91,8 +92,8 @@ export function AppShell({ theme, onThemeChange, role, userEmail }: ShellProps) 
           <div className="top-avatar">{isEmployee ? 'م' : 'ش'}</div>
         </div>
       </header>
-      <div className="page-content"><AnimatePresence mode="wait" initial={false}><motion.div key={pathname} initial={reducedMotion ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={reducedMotion ? undefined : { opacity: 0, y: -3 }} transition={{ duration: reducedMotion ? 0 : 0.18, ease: 'easeOut' }}><Suspense fallback={<div className="route-loading" role="status"><span className="loading-ring" />جارٍ تحميل الصفحة</div>}><Outlet /></Suspense></motion.div></AnimatePresence></div>
-      <footer className="app-footer"><span>RU here?</span><span>إدارة الحضور · بيانات Firebase حسب إعداد الخدمة</span><ShieldCheck size={15} /></footer>
+      <div className="page-content">{!firebaseConfigured && <div className="inline-notice" role="status"><Database size={16} /><span>إعداد Firebase غير مكتمل؛ سجّل الدخول والإجراءات التي تحتاج حفظاً لن تعمل حتى ضبط إعدادات المشروع.</span></div>}<AnimatePresence mode="wait" initial={false}><motion.div key={pathname} initial={reducedMotion ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={reducedMotion ? undefined : { opacity: 0, y: -3 }} transition={{ duration: reducedMotion ? 0 : 0.18, ease: 'easeOut' }}><Suspense fallback={<div className="route-loading" role="status"><span className="loading-ring" />جارٍ تحميل الصفحة</div>}><Outlet /></Suspense></motion.div></AnimatePresence></div>
+      <footer className="app-footer"><span>RU here?</span><span>إدارة الحضور · Cloud Firestore</span><ShieldCheck size={15} /></footer>
     </main>
   </div>
 }

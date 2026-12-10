@@ -82,7 +82,7 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
       onAttendanceChange(result.data.attendance)
       setCoordinates(null)
       setState('recorded')
-      setMessage(action === 'check-in' ? 'أكدت الخدمة تسجيل الحضور. أعد التحقق من الموقع قبل الانصراف.' : 'أكدت الخدمة تسجيل الانصراف واكتمال اليوم.')
+      setMessage(action === 'check-in' ? 'حُفظ الحضور في Firestore بعد إعادة فحص المسافة على الخادم. أعد فحص الموقع قبل الانصراف.' : 'حُفظ الانصراف في Firestore واكتمل اليوم.')
     } catch {
       setActiveAction(null)
       setState('awaiting-server')
@@ -95,7 +95,7 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
   const blockedOutside = state === 'outside'
   const checkInEnabled = state === 'inside' && !hasCheckIn
   const checkOutEnabled = state === 'inside' && hasCheckIn && !hasCheckOut
-  const locationLabel = state === 'requesting' ? 'جارٍ تحديد الموقع' : state === 'inside' ? 'تم التحقق · ٦٠٠ م' : state === 'outside' || permissionError || state === 'awaiting-server' || state === 'recorded' ? 'إعادة التحقق من الموقع' : 'تحقق من الموقع'
+  const locationLabel = state === 'requesting' ? 'جارٍ تحديد الموقع' : state === 'inside' ? 'داخل النطاق حسب الجهاز' : state === 'outside' || permissionError || state === 'awaiting-server' || state === 'recorded' ? 'إعادة فحص الموقع' : 'فحص الموقع'
   return <div className="checkin-card"><div className="checkin-orbit orbit-one" /><div className="checkin-orbit orbit-two" /><div className="checkin-main">
     <span className="checkin-label"><MapPin size={15} />نطاق العمل · ٦٠٠ متر</span>
     <button className="location-check-button" type="button" disabled={isLoading} onClick={checkLocation}><MapPin size={14} />{locationLabel}</button>
@@ -108,7 +108,7 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
       </button>
     </div>
     <div className={`gps-feedback ${permissionError || blockedOutside ? 'gps-error' : ''}`} role="status"><span className="gps-dot" />{message}</div>
-  </div><div className="checkin-footer"><span><ShieldCheck size={14} />التحقق النهائي مسؤولية الخادم</span><span>{hasCheckIn && hasCheckOut ? 'اليوم مكتمل' : 'يُحتسب اليوم بعد الحضور والانصراف'}</span></div></div>
+  </div><div className="checkin-footer"><span><ShieldCheck size={14} />الخادم يعيد فحص المسافة؛ GPS يصدر من الجهاز</span><span>{hasCheckIn && hasCheckOut ? 'اليوم مكتمل' : 'يُحتسب اليوم بعد الحضور والانصراف'}</span></div></div>
 }
 
 export function EmployeeHome() {

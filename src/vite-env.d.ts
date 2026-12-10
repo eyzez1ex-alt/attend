@@ -8,9 +8,6 @@ interface ImportMetaEnv {
   readonly VITE_FIREBASE_MESSAGING_SENDER_ID: string
   readonly VITE_FIREBASE_APP_ID: string
   readonly VITE_FIREBASE_MEASUREMENT_ID?: string
-  readonly VITE_DATACONNECT_SERVICE?: string
-  readonly VITE_DATACONNECT_LOCATION?: string
-  readonly VITE_DATACONNECT_CONNECTOR?: string
 }
 
 interface ImportMeta {

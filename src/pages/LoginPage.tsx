@@ -3,6 +3,7 @@ import { Eye, EyeOff, Fingerprint, Moon, ShieldCheck, Sparkles, Sun } from 'luci
 import { Link, useNavigate } from 'react-router-dom'
 import { authService } from '../services/api'
 import { Button } from '../components/UI'
+import { MODERATOR_OWNER_EMAIL } from '../constants/access'
 
 export default function LoginPage({ theme, onThemeChange }: { theme: 'light' | 'dark'; onThemeChange: (theme: 'light' | 'dark') => void }) {
   const navigate = useNavigate()
@@ -14,6 +15,7 @@ export default function LoginPage({ theme, onThemeChange }: { theme: 'light' | '
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
+  const isOwnerAccount = email.trim().toLocaleLowerCase() === MODERATOR_OWNER_EMAIL
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setError(''); setMessage('')
     if (!email.trim() || !password) { setError('يرجى إدخال البريد الإلكتروني وكلمة المرور.'); return }
@@ -37,7 +39,7 @@ export default function LoginPage({ theme, onThemeChange }: { theme: 'light' | '
     <div className="auth-layout"><section className="auth-form-side"><div className="auth-form-wrap"><div className="auth-kicker"><span /><span>نظام إدارة الحضور</span></div><h1>مرحباً بعودتك</h1><p className="auth-intro">سجّل الدخول للوصول إلى مساحة العمل الخاصة بك.</p>
       <form className="login-form" onSubmit={submit} noValidate>
         <label className="auth-field"><span>البريد الإلكتروني</span><input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@company.com" aria-invalid={Boolean(error)} /></label>
-        <label className="auth-field"><span>رقم الموظف أو رمز الدخول</span><input inputMode="numeric" autoComplete="off" maxLength={5} value={accessCode} onChange={e => setAccessCode(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="خمسة أرقام للموظف" /><small className="field-hint">هذا الحقل مطلوب للموظف فقط.</small></label>
+        <label className="auth-field"><span>{isOwnerAccount ? 'رمز الموظف — غير مطلوب للمالك الرئيسي' : 'رقم الموظف أو رمز الدخول'}</span><input inputMode="numeric" autoComplete="off" maxLength={5} disabled={isOwnerAccount} value={isOwnerAccount ? '' : accessCode} onChange={e => setAccessCode(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder={isOwnerAccount ? 'دخول المالك بالبريد وكلمة المرور' : 'خمسة أرقام للموظف'} /><small className="field-hint">{isOwnerAccount ? 'هذا البريد هو المالك الرئيسي للنظام؛ لا يحتاج رقم موظف.' : 'هذا الحقل مطلوب لحسابات الموظفين فقط.'}</small></label>
         <label className="auth-field"><span>كلمة المرور</span><div className="password-wrap"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••••" /><button type="button" aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} onClick={() => setShowPassword(v => !v)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>
         <div className="login-options"><label className="check-row"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /><span>تذكرني</span></label><button type="button" className="text-link" onClick={() => void resetPassword()} disabled={loading}>نسيت كلمة المرور؟</button></div>
         {error && <div className="auth-error" role="alert"><ShieldCheck size={16} /><span>{error}</span></div>}{message && <div className="auth-message"><ShieldCheck size={16} /><span>{message}</span></div>}

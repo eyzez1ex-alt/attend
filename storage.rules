@@ -6,10 +6,12 @@ service firebase.storage {
         && request.auth.token.email_verified == true
         && (
           request.auth.token.email == 'yusufgibrel3@gmail.com'
-          || request.auth.token.role == 'moderator'
-          || request.auth.token.role == 'admin'
-          || request.auth.token.moderator == true
-          || request.auth.token.admin == true
+          || (
+            firestore.exists(/databases/(default)/documents/userRoles/$(request.auth.uid))
+            && firestore.get(/databases/(default)/documents/userRoles/$(request.auth.uid)).data.role == 'moderator'
+            && firestore.get(/databases/(default)/documents/userRoles/$(request.auth.uid)).data.status == 'ACTIVE'
+            && firestore.get(/databases/(default)/documents/userRoles/$(request.auth.uid)).data.email == request.auth.token.email
+          )
         );
     }
 

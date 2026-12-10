@@ -12,7 +12,7 @@ import { getBytes, getStorage, ref } from 'firebase/storage'
 import { MODERATOR_OWNER_EMAIL } from '../constants/access'
 import { countCompletedAttendanceDays, getEligibleWorkingDates } from '../utils/attendance'
 import { firebaseApp, firebaseAuth, firebaseConfigured } from './firebase'
-import { runMutation, runQuery } from './sqlConnect'
+import { deleteEmployeeRecord, grantModerator, getFirestoreUserRole, registerBrowserAttendance, revokeModerator, runFirestoreMutation as runMutation, runFirestoreQuery as runQuery, saveEmployeeRecord } from './firestoreData'
 import type {
   Attendance,
   AttendanceStatistics,
@@ -52,12 +52,14 @@ async function sessionForUser(user: User): Promise<ApiResult<AuthSession>> {
   const token = await user.getIdTokenResult()
   const claims = token.claims
   const email = user.email?.trim().toLocaleLowerCase() ?? ''
+  if (!user.emailVerified) return { data: null, error: { code: 'EMAIL_NOT_VERIFIED', message: 'تحقق من بريد الحساب قبل تسجيل الدخول إلى مساحة النظام.' } }
+  if (email === MODERATOR_OWNER_EMAIL) return { data: { userId: user.uid, email, role: 'owner' }, error: null }
+  const storedRole = await getFirestoreUserRole(user.uid, user.email)
   const claimRole = claims.role
   let role: SystemRole | null = null
 
-  if (email === MODERATOR_OWNER_EMAIL && user.emailVerified) role = 'owner'
-  else if ((claimRole === 'moderator' || claimRole === 'admin' || claims.moderator === true || claims.admin === true) && user.emailVerified) role = 'moderator'
-  else if (claimRole === 'employee' && user.emailVerified) role = 'employee'
+  if (storedRole.role === 'moderator' || claimRole === 'moderator' || claimRole === 'admin' || claims.moderator === true || claims.admin === true) role = 'moderator'
+  else if (storedRole.role === 'employee' || claimRole === 'employee') role = 'employee'
 
   if (!role) return { data: null, error: { code: 'ROLE_NOT_CONFIGURED', message: 'تم التحقق من الحساب، لكن لم يُضف له دور نظام موثّق بعد.' } }
   return { data: { userId: user.uid, email, role }, error: null }
@@ -76,7 +78,8 @@ export const authService = {
           return { data: null, error: { code: 'EMPLOYEE_CODE_FORMAT', message: 'رمز الموظف يجب أن يتكون من خمسة أرقام.' } }
         }
         const token = await result.user.getIdTokenResult()
-        const registeredCode = String(token.claims.employeeCode ?? token.claims.employee_id ?? '').trim().toLocaleLowerCase()
+        const storedRole = await getFirestoreUserRole(result.user.uid, result.user.email)
+        const registeredCode = String(storedRole.employeeCode ?? token.claims.employeeCode ?? token.claims.employee_id ?? '').trim().toLocaleLowerCase()
         if (!registeredCode || registeredCode !== credentials.accessCode.trim().toLocaleLowerCase()) {
           await signOut(firebaseAuth)
           return { data: null, error: { code: 'EMPLOYEE_CODE_MISMATCH', message: 'رقم الموظف أو رمز الدخول غير مطابق للحساب.' } }
@@ -110,7 +113,7 @@ export const authService = {
   },
 }
 
-type EmployeeRow = { firebaseUid: string; employeeCode: string; fullName: string; email: string; department?: string | null; isActive: boolean }
+type EmployeeRow = { firebaseUid: string; employeeCode: string; fullName: string; email: string; department?: string | null; isActive: boolean; deviceStatus?: Employee['device'] }
 type VacationRow = {
   id: string; employeeFirebaseUid?: string; employee?: { employeeCode: string; fullName: string } | null
   vacationType: string; startDate: string; endDate: string; totalWorkingDays?: number | null; status: string
@@ -140,7 +143,7 @@ const displayTime = (timestamp?: string | null) => timestamp
   : undefined
 
 function employeeFromRow(row: EmployeeRow): Employee {
-  return { id: row.employeeCode, accountUid: row.firebaseUid, name: row.fullName, email: row.email, department: row.department ?? '', active: row.isActive, device: 'unknown' }
+  return { id: row.employeeCode, accountUid: row.firebaseUid || undefined, name: row.fullName, email: row.email, department: row.department ?? '', active: row.isActive, device: row.deviceStatus ?? 'unknown' }
 }
 
 function mapAttendance(row: AttendanceRow): Attendance {
@@ -220,8 +223,13 @@ export const employeeService = {
     const row = result.data?.employees?.[0]
     return { data: row ? employeeFromRow(row) : null, error: null }
   },
-  createEmployee: (_employee: Omit<Employee, 'id'>) => blockedByTrustedBackend<Employee>('إنشاء حساب الموظف يحتاج خدمة خلفية موثوقة تنشئ حساب Firebase وتربط دوره قبل إنشاء الملف.'),
-  updateEmployee: (_id: string, _updates: Partial<Employee>) => blockedByTrustedBackend<Employee>('تعديل ملفات الموظفين يحتاج عملية إدارية موثقة على الخادم.'),
+  createEmployee: (employee: Employee) => saveEmployeeRecord(employee),
+  updateEmployee: async (id: string, updates: Partial<Employee>): Promise<ApiResult<Employee>> => {
+    const current = await employeeService.getEmployee(id)
+    if (current.error || !current.data) return { data: null, error: current.error ?? { code: 'NOT_FOUND', message: 'لم يُعثر على الموظف.' } }
+    return saveEmployeeRecord({ ...current.data, ...updates, id: current.data.id }, current.data.id)
+  },
+  deleteEmployee: (id: string) => deleteEmployeeRecord(id),
 }
 
 async function loadAttendanceRows(filters?: { from?: string; to?: string; employeeId?: string }): Promise<ApiResult<Attendance[]>> {
@@ -261,9 +269,17 @@ export const attendanceService = {
     const distanceMeters = earthRadius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
     return { data: { geofenceStatus: distanceMeters <= 600 ? 'inside' : 'outside' }, error: null }
   },
-  registerCheckIn: (_payload: { latitude: number; longitude: number }) => blockedByTrustedBackend<import('../types').AttendanceActionResult>('تم تحديد الموقع من الواجهة فقط. لن يُسجل الحضور قبل إضافة عملية خلفية تتحقق من GPS ونطاق ٦٠٠ م والوقت.'),
-  registerCheckOut: (_payload: { latitude: number; longitude: number }) => blockedByTrustedBackend<import('../types').AttendanceActionResult>('لن يُسجل الانصراف قبل إضافة عملية خلفية تتحقق من GPS وتكمل سجل الحضور.'),
-  updateAttendance: (_id: string, _updates: Partial<Attendance>) => blockedByTrustedBackend<Attendance>('تعديل سجل الحضور يتطلب عملية خلفية موثوقة مع سجل تدقيق.'),
+  registerCheckIn: (payload: { latitude: number; longitude: number }) => registerBrowserAttendance('check-in', payload),
+  registerCheckOut: (payload: { latitude: number; longitude: number }) => registerBrowserAttendance('check-out', payload),
+  updateAttendance: async (_id: string, updates: Partial<Attendance>): Promise<ApiResult<Attendance>> => {
+    if (!updates.employeeId || !updates.date) return { data: null, error: { code: 'INVALID_ATTENDANCE', message: 'يجب تحديد الموظف وتاريخ سجل الحضور.' } }
+    const record = updates as Attendance
+    const result = await runMutation<{ attendance_update?: { id: string } }, { attendance: Attendance }>('UpdateAttendance', { attendance: record })
+    if (result.error) return { data: null, error: result.error }
+    const refreshed = await loadAttendanceRows({ from: record.date, to: record.date })
+    const saved = refreshed.data?.find(item => item.employeeId === record.employeeId && item.date === record.date)
+    return saved ? { data: saved, error: null } : refreshed.error ? { data: null, error: refreshed.error } : { data: { ...record, id: `${record.employeeId}:${record.date}` }, error: null }
+  },
   getAttendanceStatistics: async (filters?: { from?: string; to?: string; employeeId?: string }): Promise<ApiResult<AttendanceStatistics>> => {
     const range = filters?.from && filters?.to ? { from: filters.from, to: filters.to } : (() => { const current = currentRange(); return { from: current.fromDate, to: current.toDate } })()
     const session = await authService.getCurrentUser()
@@ -427,6 +443,21 @@ export const holidayService = {
   },
 }
 
+export const weeklyHolidayService = {
+  getWeekdays: async (): Promise<ApiResult<number[]>> => {
+    const result = await runQuery<RowCollection<{ weekday: number }>, Record<string, never>>('ListWeeklyHolidayRules', {})
+    return result.error
+      ? { data: null, error: result.error }
+      : { data: asArray(result.data?.weeklyHolidayRules).map(item => item.weekday).filter(day => Number.isInteger(day) && day >= 0 && day <= 6), error: null }
+  },
+  saveWeekdays: async (weekdays: number[]): Promise<ApiResult<number[]>> => {
+    const uniqueDays = [...new Set(weekdays)]
+    if (uniqueDays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) return { data: null, error: { code: 'INVALID_WEEKDAY', message: 'اختر أياماً أسبوعية صالحة.' } }
+    const result = await runMutation<{ weeklyHolidayRules_saved: boolean }, { weekdays: number[] }>('SaveWeeklyHolidayRules', { weekdays: uniqueDays })
+    return result.error ? { data: null, error: result.error } : { data: uniqueDays, error: null }
+  },
+}
+
 type WorkLocationRow = { locationName: string; latitude?: number | null; longitude?: number | null; radiusMeters: number; isActive: boolean }
 export const locationService = {
   getWorkLocation: async (): Promise<ApiResult<WorkLocation | null>> => {
@@ -463,8 +494,12 @@ export const accessService = {
       id: item.firebaseUid, email: item.email, status: item.status === 'ACTIVE' ? 'active' : item.status === 'REVOKED' ? 'revoked' : 'pending', grantedAt: item.grantedAt,
     })), error: null }
   },
-  grantModeratorAccess: (_moderatorEmail: string) => blockedByTrustedBackend<import('../types').ModeratorAccess>('منح صلاحية المشرف يحتاج Cloud Function تتحقق من حساب المالك yusufgibrel3@gmail.com وتعيّن Firebase custom claims.'),
-  revokeModeratorAccess: (_moderatorId: string) => blockedByTrustedBackend<void>('سحب صلاحية المشرف يحتاج Cloud Function موثوقة لتحديث custom claims وسجل التدقيق.'),
+  grantModeratorAccess: async (moderatorEmail: string, moderatorUid: string): Promise<ApiResult<import('../types').ModeratorAccess>> => {
+    if (!moderatorUid.trim() || !moderatorEmail.trim()) return { data: null, error: { code: 'MISSING_IDENTITY', message: 'أدخل البريد الإلكتروني وFirebase UID للحساب الموجود.' } }
+    const result = await grantModerator(moderatorEmail, moderatorUid)
+    return result.error ? { data: null, error: result.error } : { data: result.data, error: null }
+  },
+  revokeModeratorAccess: (moderatorId: string) => revokeModerator(moderatorId),
 }
 
 export const auditService = {

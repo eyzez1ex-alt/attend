@@ -1,6 +1,0 @@
-connectorId: attendance
-generate:
-  javascriptSdk:
-    outputDir: ../../src/dataconnect/generated
-    package: '@ruhere/attendance-dataconnect'
-    packageJsonDir: ../..
