@@ -1,12 +1,28 @@
 import { useEffect, useState } from 'react'
 import { Activity, CalendarDays, Check, Clock3, Fingerprint, LogIn, LogOut, MapPin, ShieldCheck, Smartphone, TimerReset } from 'lucide-react'
-import { attendanceService, authService, employeeService, vacationService } from '../services/api'
-import type { Attendance, AttendanceStatistics, Employee, Vacation } from '../types'
+import { attendanceService, authService, deviceService, employeeService, vacationService } from '../services/api'
+import type { Attendance, AttendanceStatistics, Device, Employee, Vacation } from '../types'
 import { Button, EmptyState, FormField, MetricCard, Modal, MonthCalendar, PageHeading, StatusBadge } from '../components/UI'
 
 function InlineNotice({ children }: { children: React.ReactNode }) { return <div className="inline-notice"><ShieldCheck size={16} /><span>{children}</span></div> }
-function DeviceCard() {
-  return <div className="device-card"><div className="device-icon"><Smartphone size={19} /></div><div><strong>حالة الجهاز المسجل</strong><span>غير متاحة حتى ربط بيانات الحساب</span></div><StatusBadge status="pending">بانتظار البيانات</StatusBadge></div>
+type DeviceState = { device: Device | null; loading: boolean; error: string }
+function useCurrentDevice(): DeviceState {
+  const [state, setState] = useState<DeviceState>({ device: null, loading: true, error: '' })
+  useEffect(() => {
+    let active = true
+    deviceService.registerCurrentDevice().then(result => {
+      if (!active) return
+      setState({ device: result.data, loading: false, error: result.error?.message ?? '' })
+    })
+    return () => { active = false }
+  }, [])
+  return state
+}
+
+function DeviceCard({ state }: { state: DeviceState }) {
+  const title = state.loading ? 'جارٍ التعرف على الجهاز' : state.device?.status === 'assigned' ? 'الجهاز مسجل لهذا الحساب' : state.error ? 'تعذر تسجيل الجهاز' : 'بانتظار ربط الجهاز'
+  const detail = state.loading ? 'يُكتشف نوع الجهاز والمتصفح الحالي' : (state.device?.label ?? (state.error || 'يُسجل تلقائياً عند أول دخول للموظف'))
+  return <div className="device-card"><div className="device-icon"><Smartphone size={19} /></div><div><strong>{title}</strong><span>{detail}</span><small>تعريف المتصفح للتسجيل فقط؛ لا يقرأ معرّفاً مادياً ولا يوفر تحققاً أمنياً.</small></div><StatusBadge status={state.device?.status === 'assigned' ? 'approved' : 'pending'}>{state.device?.status === 'assigned' ? 'مُعيّن' : state.loading ? 'جارٍ' : 'غير مُعيّن'}</StatusBadge></div>
 }
 
 type LocationState = 'idle' | 'requesting' | 'permission-unavailable' | 'awaiting-server' | 'outside' | 'inside' | 'recorded'
@@ -112,6 +128,7 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
 }
 
 export function EmployeeHome() {
+  const deviceState = useCurrentDevice()
   const [now, setNow] = useState(new Date())
   const [todayAttendance, setTodayAttendance] = useState<Attendance | null>(null)
   const [employee, setEmployee] = useState<Employee | null>(null)
@@ -133,7 +150,7 @@ export function EmployeeHome() {
   const time = new Intl.DateTimeFormat('ar-EG', { hour: '2-digit', minute: '2-digit' }).format(now)
   return <>
     <div className="employee-greeting"><div><div className="eyebrow">مساحة الموظف</div><h1>{employee ? `مرحباً، ${employee.name}` : 'مرحباً بعودتك'}</h1><p>{employee ? `رقم الموظف ${employee.id} · ${employee.department || 'القسم غير محدد'}` : 'سيظهر اسمك ورقمك الوظيفي بعد ربط ملف الحساب.'}</p></div><div className="employee-date"><span>{date}</span><strong>{time}</strong></div></div>
-    <div className="employee-home-grid"><div className="employee-main-column"><AttendanceAction attendance={todayAttendance} onAttendanceChange={setTodayAttendance} /><div className="employee-stats-grid"><MetricCard label="أيام الحضور" icon={Check} /><MetricCard label="أيام الغياب" icon={Activity} /><MetricCard label="التأخيرات" icon={TimerReset} /></div></div><div className="employee-side-column"><section className="panel today-panel"><div className="panel-heading"><div><h2>حالة اليوم</h2><p>ملخص تسجيل الحضور</p></div><Clock3 size={18} className="muted-icon" /></div><div className="today-status"><div className="status-glyph"><Clock3 size={20} /></div><div><strong>{todayAttendance?.checkOut ? 'اكتمل الحضور والانصراف' : todayAttendance?.checkIn ? 'تم الحضور، بانتظار الانصراف' : 'لا يوجد سجل اليوم'}</strong><span>{todayAttendance ? 'وصلت حالة اليوم من الخدمة.' : 'ستظهر حالتك بعد وصول سجل حقيقي.'}</span></div></div><div className="today-meta"><span>وقت الحضور</span><strong>{todayAttendance?.checkIn ?? '—'}</strong><span>وقت الانصراف</span><strong>{todayAttendance?.checkOut ?? '—'}</strong></div></section><section className="panel employee-identity"><div className="employee-id-mark">{employee?.name.slice(0, 1) ?? 'م'}</div><div><strong>بيانات الموظف</strong><p>الاسم: {employee?.name ?? '—'}<br />الرقم الوظيفي: {employee?.id ?? '—'}</p></div></section><DeviceCard /></div></div>
+    <div className="employee-home-grid"><div className="employee-main-column"><AttendanceAction attendance={todayAttendance} onAttendanceChange={setTodayAttendance} /><div className="employee-stats-grid"><MetricCard label="أيام الحضور" icon={Check} /><MetricCard label="أيام الغياب" icon={Activity} /><MetricCard label="التأخيرات" icon={TimerReset} /></div></div><div className="employee-side-column"><section className="panel today-panel"><div className="panel-heading"><div><h2>حالة اليوم</h2><p>ملخص تسجيل الحضور</p></div><Clock3 size={18} className="muted-icon" /></div><div className="today-status"><div className="status-glyph"><Clock3 size={20} /></div><div><strong>{todayAttendance?.checkOut ? 'اكتمل الحضور والانصراف' : todayAttendance?.checkIn ? 'تم الحضور، بانتظار الانصراف' : 'لا يوجد سجل اليوم'}</strong><span>{todayAttendance ? 'وصلت حالة اليوم من الخدمة.' : 'ستظهر حالتك بعد وصول سجل حقيقي.'}</span></div></div><div className="today-meta"><span>وقت الحضور</span><strong>{todayAttendance?.checkIn ?? '—'}</strong><span>وقت الانصراف</span><strong>{todayAttendance?.checkOut ?? '—'}</strong></div></section><section className="panel employee-identity"><div className="employee-id-mark">{employee?.name.slice(0, 1) ?? 'م'}</div><div><strong>بيانات الموظف</strong><p>الاسم: {employee?.name ?? '—'}<br />الرقم الوظيفي: {employee?.id ?? '—'}</p></div></section><DeviceCard state={deviceState} /></div></div>
     <div className="employee-home-bottom"><section className="panel"><div className="panel-heading"><div><h2>آخر أيام الحضور</h2><p>سجل موجز من بياناتك</p></div><a className="text-link" href="/employee/history">عرض السجل</a></div>{todayAttendance ? <div className="today-meta"><span>التاريخ</span><strong>{todayAttendance.date}</strong><span>الحالة</span><strong><StatusBadge status={todayAttendance.status} /></strong></div> : <EmptyState title="سجل حضورك فارغ حالياً" description="ستظهر أيام الحضور هنا بعد وصول سجلات Firebase." icon="records" />}</section><section className="panel employee-policy"><div className="policy-icon"><ShieldCheck size={20} /></div><div><strong>خصوصية وموقع آمن</strong><p>يستخدم الموقع للتحقق من نطاق العمل. لا يُسجل الحضور من الواجهة وحدها، ويجب التحقق النهائي عبر الخادم.</p><span>النطاق المحدد: ٦٠٠ متر حول موقع العمل</span></div></section></div>
     {notice && <InlineNotice>{notice}</InlineNotice>}
   </>
@@ -205,6 +222,7 @@ export function EmployeeVacations() {
 }
 
 export function EmployeeProfile() {
+  const deviceState = useCurrentDevice()
   const [notice, setNotice] = useState('')
   const [employee, setEmployee] = useState<Employee | null>(null)
   useEffect(() => {
@@ -217,5 +235,5 @@ export function EmployeeProfile() {
     return () => { active = false }
   }, [])
   const logout = async () => { const result = await authService.logout(); setNotice(result.error?.message ?? 'تم إنهاء الجلسة.') }
-  return <><PageHeading eyebrow="الحساب" title="الملف الشخصي والجهاز" description="معلومات الحساب والجهاز المسجل للموظف." /><div className="profile-layout"><section className="panel profile-card"><div className="profile-hero"><div className="profile-large-avatar">م</div><div><div className="eyebrow">الملف الشخصي</div><h2>{employee?.name ?? 'اسم الموظف غير متاح'}</h2><p>{employee?.email ?? 'تُحمّل بيانات الملف من خدمة الحساب.'}</p></div></div><div className="detail-list profile-details"><div><span>الاسم</span><strong>{employee?.name ?? '—'}</strong></div><div><span>الرقم الوظيفي</span><strong>{employee?.id ?? '—'}</strong></div><div><span>البريد الإلكتروني</span><strong>{employee?.email ?? '—'}</strong></div><div><span>القسم</span><strong>{employee?.department ?? '—'}</strong></div><div><span>نوع الحساب</span><strong>موظف</strong></div></div></section><div className="profile-side"><section className="panel"><div className="panel-heading"><div><h2>الجهاز</h2><p>الجهاز المرتبط بحساب الحضور</p></div><Smartphone size={18} className="muted-icon" /></div><DeviceCard /><div className="form-callout"><ShieldCheck size={15} />لا يمكن تغيير الجهاز من مساحة الموظف.</div></section><section className="panel logout-panel"><div className="logout-mark"><Fingerprint size={19} /></div><div><strong>إنهاء الجلسة</strong><p>يُنهي هذا الإجراء جلسة Firebase الحالية.</p></div><Button variant="secondary" onClick={logout}>تسجيل الخروج</Button></section></div></div>{notice && <InlineNotice>{notice}</InlineNotice>}</>
+  return <><PageHeading eyebrow="الحساب" title="الملف الشخصي والجهاز" description="معلومات الحساب والجهاز المسجل للموظف." /><div className="profile-layout"><section className="panel profile-card"><div className="profile-hero"><div className="profile-large-avatar">م</div><div><div className="eyebrow">الملف الشخصي</div><h2>{employee?.name ?? 'اسم الموظف غير متاح'}</h2><p>{employee?.email ?? 'تُحمّل بيانات الملف من خدمة الحساب.'}</p></div></div><div className="detail-list profile-details"><div><span>الاسم</span><strong>{employee?.name ?? '—'}</strong></div><div><span>الرقم الوظيفي</span><strong>{employee?.id ?? '—'}</strong></div><div><span>البريد الإلكتروني</span><strong>{employee?.email ?? '—'}</strong></div><div><span>القسم</span><strong>{employee?.department ?? '—'}</strong></div><div><span>نوع الحساب</span><strong>موظف</strong></div></div></section><div className="profile-side"><section className="panel"><div className="panel-heading"><div><h2>الجهاز</h2><p>الجهاز المرتبط بحساب الحضور</p></div><Smartphone size={18} className="muted-icon" /></div><DeviceCard state={deviceState} /><div className="form-callout"><ShieldCheck size={15} />لا يمكن تغيير الجهاز من مساحة الموظف.</div></section><section className="panel logout-panel"><div className="logout-mark"><Fingerprint size={19} /></div><div><strong>إنهاء الجلسة</strong><p>يُنهي هذا الإجراء جلسة Firebase الحالية.</p></div><Button variant="secondary" onClick={logout}>تسجيل الخروج</Button></section></div></div>{notice && <InlineNotice>{notice}</InlineNotice>}</>
 }

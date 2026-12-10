@@ -133,6 +133,10 @@ export interface GetMyAttendanceData {
   attendances?: unknown[] | null;
 }
 
+export interface GetMyDeviceData {
+  devices?: unknown[] | null;
+}
+
 export interface GetMyEmployeeProfileData {
   employees?: unknown[] | null;
 }
@@ -235,6 +239,17 @@ export interface RegisterCheckOutVariables {
   longitude: number;
 }
 
+export interface RegisterMyDeviceData {
+  device?: unknown | null;
+  _execute?: number | null;
+}
+
+export interface RegisterMyDeviceVariables {
+  deviceKey: string;
+  label: string;
+  platform: string;
+}
+
 export interface RejectVacationData {
   vacation?: unknown | null;
   _execute?: number | null;
@@ -243,6 +258,16 @@ export interface RejectVacationData {
 export interface RejectVacationVariables {
   id: UUIDString;
   decisionNote?: string | null;
+}
+
+export interface ResetEmployeeDeviceData {
+  resetDevice?: number | null;
+  employee?: unknown | null;
+  audit?: number | null;
+}
+
+export interface ResetEmployeeDeviceVariables {
+  employeeCode: string;
 }
 
 export interface SaveModeratorAccessData {
@@ -375,6 +400,16 @@ export function deleteEmployee(dc: DataConnect, vars: DeleteEmployeeVariables, o
 /** Generated Node Admin SDK operation action function for the 'DeleteEmployee' Mutation. Allow users to pass in custom DataConnect instances. */
 export function deleteEmployee(vars: DeleteEmployeeVariables, options?: OperationOptions): Promise<ExecuteOperationResponse<DeleteEmployeeData>>;
 
+/** Generated Node Admin SDK operation action function for the 'ResetEmployeeDevice' Mutation. Allow users to execute without passing in DataConnect. */
+export function resetEmployeeDevice(dc: DataConnect, vars: ResetEmployeeDeviceVariables, options?: OperationOptions): Promise<ExecuteOperationResponse<ResetEmployeeDeviceData>>;
+/** Generated Node Admin SDK operation action function for the 'ResetEmployeeDevice' Mutation. Allow users to pass in custom DataConnect instances. */
+export function resetEmployeeDevice(vars: ResetEmployeeDeviceVariables, options?: OperationOptions): Promise<ExecuteOperationResponse<ResetEmployeeDeviceData>>;
+
+/** Generated Node Admin SDK operation action function for the 'RegisterMyDevice' Mutation. Allow users to execute without passing in DataConnect. */
+export function registerMyDevice(dc: DataConnect, vars: RegisterMyDeviceVariables, options?: OperationOptions): Promise<ExecuteOperationResponse<RegisterMyDeviceData>>;
+/** Generated Node Admin SDK operation action function for the 'RegisterMyDevice' Mutation. Allow users to pass in custom DataConnect instances. */
+export function registerMyDevice(vars: RegisterMyDeviceVariables, options?: OperationOptions): Promise<ExecuteOperationResponse<RegisterMyDeviceData>>;
+
 /** Generated Node Admin SDK operation action function for the 'UpdateAttendance' Mutation. Allow users to execute without passing in DataConnect. */
 export function updateAttendance(dc: DataConnect, vars: UpdateAttendanceVariables, options?: OperationOptions): Promise<ExecuteOperationResponse<UpdateAttendanceData>>;
 /** Generated Node Admin SDK operation action function for the 'UpdateAttendance' Mutation. Allow users to pass in custom DataConnect instances. */
@@ -464,6 +499,11 @@ export function listEmployees(options?: OperationOptions): Promise<ExecuteOperat
 export function getMyEmployeeProfile(dc: DataConnect, options?: OperationOptions): Promise<ExecuteOperationResponse<GetMyEmployeeProfileData>>;
 /** Generated Node Admin SDK operation action function for the 'GetMyEmployeeProfile' Query. Allow users to pass in custom DataConnect instances. */
 export function getMyEmployeeProfile(options?: OperationOptions): Promise<ExecuteOperationResponse<GetMyEmployeeProfileData>>;
+
+/** Generated Node Admin SDK operation action function for the 'GetMyDevice' Query. Allow users to execute without passing in DataConnect. */
+export function getMyDevice(dc: DataConnect, options?: OperationOptions): Promise<ExecuteOperationResponse<GetMyDeviceData>>;
+/** Generated Node Admin SDK operation action function for the 'GetMyDevice' Query. Allow users to pass in custom DataConnect instances. */
+export function getMyDevice(options?: OperationOptions): Promise<ExecuteOperationResponse<GetMyDeviceData>>;
 
 /** Generated Node Admin SDK operation action function for the 'GetMyAttendance' Query. Allow users to execute without passing in DataConnect. */
 export function getMyAttendance(dc: DataConnect, options?: OperationOptions): Promise<ExecuteOperationResponse<GetMyAttendanceData>>;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, ArrowDownToLine, ArrowUpRight, CalendarDays, CalendarRange, Check, CircleAlert, Clock3, Download, FileSpreadsheet, FileText, Filter, MapPin, Pencil, Plus, Search, ShieldCheck, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { Activity, ArrowDownToLine, ArrowUpRight, CalendarDays, CalendarRange, Check, CircleAlert, Clock3, Download, FileSpreadsheet, FileText, Filter, MapPin, Pencil, Plus, RotateCcw, Search, ShieldCheck, Smartphone, Trash2, UserPlus, Users, X } from 'lucide-react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
@@ -132,6 +132,7 @@ export function EmployeesPage() {
   const [draft, setDraft] = useState<EmployeeDraft>(blankEmployee)
   const [notice, setNotice] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null)
+  const [resetTarget, setResetTarget] = useState<Employee | null>(null)
   useEffect(() => {
     let active = true
     employeeService.getEmployees().then(result => {
@@ -160,18 +161,29 @@ export function EmployeesPage() {
     setNotice('حُذف ملف الموظف، وأُلغيت صلاحيته مع الاحتفاظ بسجلات الحضور والإجازات السابقة.')
     setDeleteTarget(null)
   }
+  const resetDevice = async () => {
+    if (!resetTarget) return
+    const result = await employeeService.resetDevice(resetTarget.id)
+    if (result.error) setNotice(result.error.message)
+    else if (result.data) {
+      setEmployees(list => list.map(employee => employee.id === result.data!.id ? result.data! : employee))
+      setNotice('أُعيد تعيين الجهاز. سيُسجّل جهاز جديد عند تسجيل دخول الموظف التالي.')
+    }
+    setResetTarget(null)
+  }
   const editEmployee = (employee: Employee) => { setDraft({ ...employee }); setDialog('edit') }
   return <>
     <PageHeading eyebrow="دليل الفريق" title="إدارة الموظفين" description="أنشئ ملفات الموظفين وأدر الأقسام وحالة الأجهزة." actions={<Button onClick={startAdd}><Plus size={17} />إضافة موظف</Button>} />
     <div className="toolbar panel"><div className="search-box"><Search size={17} /><input aria-label="بحث الموظفين" placeholder="ابحث بالاسم أو الرقم أو البريد" value={query} onChange={e => setQuery(e.target.value)} /></div><div className="toolbar-filters"><select aria-label="تصفية حسب القسم" value={department} onChange={e => setDepartment(e.target.value)}><option value="">كل الأقسام</option>{departments.map(d => <option key={d}>{d}</option>)}</select><select aria-label="تصفية حسب الحالة" value={status} onChange={e => setStatus(e.target.value)}><option value="">كل الحالات</option><option value="active">نشط</option><option value="inactive">غير نشط</option></select></div><span className="result-count">{employees.length ? `${filtered.length} نتيجة` : 'لا توجد سجلات'}</span></div>
     {notice && <InlineNotice onClose={() => setNotice('')}>{notice}</InlineNotice>}
-    {filtered.length === 0 ? <div className="panel empty-panel"><EmptyState title={employees.length ? 'لا توجد نتائج مطابقة' : 'لا يوجد موظفون مسجلون بعد'} description={employees.length ? 'جرّب تعديل كلمات البحث أو عوامل التصفية.' : 'أضف أول ملف موظف لبدء إدارة الفريق.'} icon="records" action={!employees.length && <Button variant="secondary" onClick={startAdd}><Plus size={16} />إضافة موظف</Button>} /></div> : <div className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>القسم</th><th>حالة الجهاز</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{filtered.map(employee => <tr key={employee.id}><td><button className="employee-cell" onClick={() => navigate(`/admin/employees/${encodeURIComponent(employee.id)}`, { state: { employee } })}><span className="table-avatar">{employee.name.slice(0, 1)}</span><span><strong>{employee.name}</strong><small>{employee.email || '—'}</small></span></button></td><td>{employee.id}</td><td>{employee.department || '—'}</td><td><StatusBadge status={employee.device === 'assigned' ? 'approved' : 'pending'}>{employee.device === 'assigned' ? 'مُعيّن' : employee.device === 'unassigned' ? 'غير مُعيّن' : 'غير متاح'}</StatusBadge></td><td><StatusBadge status={employee.active ? 'approved' : 'rejected'}>{employee.active ? 'نشط' : 'غير نشط'}</StatusBadge></td><td><div className="row-actions"><button className="icon-button" title="عرض التفاصيل" onClick={() => navigate(`/admin/employees/${encodeURIComponent(employee.id)}`, { state: { employee } })}><ArrowUpRight size={16} /></button><button className="icon-button" title="تعديل" onClick={() => editEmployee(employee)}><Pencil size={15} /></button><button className="text-action" onClick={async () => { const result = await employeeService.updateEmployee(employee.id, { active: !employee.active }); if (result.error) setNotice(result.error.message); else if (result.data) setEmployees(list => list.map(e => e.id === result.data!.id ? result.data! : e)) }}>{employee.active ? 'تعطيل' : 'تفعيل'}</button><button className="icon-button" title="حذف ملف الموظف" aria-label={`حذف ملف ${employee.name}`} onClick={() => setDeleteTarget(employee)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div><div className="table-foot">عرض {filtered.length} من {employees.length} موظف</div></div>}
+    {filtered.length === 0 ? <div className="panel empty-panel"><EmptyState title={employees.length ? 'لا توجد نتائج مطابقة' : 'لا يوجد موظفون مسجلون بعد'} description={employees.length ? 'جرّب تعديل كلمات البحث أو عوامل التصفية.' : 'أضف أول ملف موظف لبدء إدارة الفريق.'} icon="records" action={!employees.length && <Button variant="secondary" onClick={startAdd}><Plus size={16} />إضافة موظف</Button>} /></div> : <div className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>القسم</th><th>حالة الجهاز</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{filtered.map(employee => <tr key={employee.id}><td><button className="employee-cell" onClick={() => navigate(`/admin/employees/${encodeURIComponent(employee.id)}`, { state: { employee } })}><span className="table-avatar">{employee.name.slice(0, 1)}</span><span><strong>{employee.name}</strong><small>{employee.email || '—'}</small></span></button></td><td>{employee.id}</td><td>{employee.department || '—'}</td><td><StatusBadge status={employee.device === 'assigned' ? 'approved' : 'pending'}>{employee.device === 'assigned' ? 'مُعيّن' : employee.device === 'unassigned' ? 'غير مُعيّن' : 'غير متاح'}</StatusBadge></td><td><StatusBadge status={employee.active ? 'approved' : 'rejected'}>{employee.active ? 'نشط' : 'غير نشط'}</StatusBadge></td><td><div className="row-actions"><button className="icon-button" title="عرض التفاصيل" onClick={() => navigate(`/admin/employees/${encodeURIComponent(employee.id)}`, { state: { employee } })}><ArrowUpRight size={16} /></button><button className="icon-button" title="تعديل" onClick={() => editEmployee(employee)}><Pencil size={15} /></button>{employee.device === 'assigned' && <button className="icon-button" title="إعادة تعيين الجهاز" aria-label={`إعادة تعيين جهاز ${employee.name}`} onClick={() => setResetTarget(employee)}><RotateCcw size={15} /></button>}<button className="text-action" onClick={async () => { const result = await employeeService.updateEmployee(employee.id, { active: !employee.active }); if (result.error) setNotice(result.error.message); else if (result.data) setEmployees(list => list.map(e => e.id === result.data!.id ? result.data! : e)) }}>{employee.active ? 'تعطيل' : 'تفعيل'}</button><button className="icon-button" title="حذف ملف الموظف" aria-label={`حذف ملف ${employee.name}`} onClick={() => setDeleteTarget(employee)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div><div className="table-foot">عرض {filtered.length} من {employees.length} موظف</div></div>}
     {dialog && <Modal title={dialog === 'add' ? 'إضافة موظف' : dialog === 'edit' ? 'تعديل بيانات الموظف' : 'تفاصيل الموظف'} description="اربط الملف بحساب Firebase Authentication الموجود مسبقاً عبر UID." onClose={() => setDialog(null)}>
       {dialog === 'details' ? <div className="detail-list"><div><span>الاسم</span><strong>{draft.name}</strong></div><div><span>الرقم الوظيفي</span><strong>{draft.id}</strong></div><div><span>البريد الإلكتروني</span><strong>{draft.email || '—'}</strong></div><div><span>القسم</span><strong>{draft.department || '—'}</strong></div><div><span>الجهاز</span><strong>{draft.device === 'assigned' ? 'مُعيّن' : draft.device === 'unassigned' ? 'غير مُعيّن' : 'غير متاح'}</strong></div><div><span>حالة الحساب</span><strong>{draft.active ? 'نشط' : 'غير نشط'}</strong></div><Button variant="secondary" onClick={() => setDialog(null)}>إغلاق</Button></div> : <form className="modal-form" onSubmit={save}>
-        <FormField label="الاسم الكامل"><input required value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="اسم الموظف" /></FormField><FormField label="الرقم الوظيفي"><input required inputMode="numeric" pattern="[0-9]{5}" maxLength={5} value={draft.id} disabled={dialog === 'edit'} onChange={e => setDraft({ ...draft, id: e.target.value.replace(/\D/g, '').slice(0, 5) })} placeholder="خمسة أرقام" /></FormField><FormField label="البريد الإلكتروني"><input type="email" required value={draft.email} onChange={e => setDraft({ ...draft, email: e.target.value })} placeholder="name@company.com" /></FormField><FormField label="Firebase UID للحساب الموجود"><input value={draft.accountUid ?? ''} onChange={e => setDraft({ ...draft, accountUid: e.target.value.trim() || undefined })} placeholder="اختياري · من Firebase Authentication" /></FormField><FormField label="القسم"><input value={draft.department} onChange={e => setDraft({ ...draft, department: e.target.value })} placeholder="اسم القسم" /></FormField><FormField label="الجهاز المسجل"><select value={draft.device} onChange={e => setDraft({ ...draft, device: e.target.value as Employee['device'] })}><option value="unassigned">غير مُعيّن</option><option value="assigned">مُعيّن</option></select></FormField><FormField label="حالة الحساب"><select value={draft.active ? 'active' : 'inactive'} onChange={e => setDraft({ ...draft, active: e.target.value === 'active' })}><option value="active">نشط</option><option value="inactive">غير نشط</option></select></FormField><div className="form-callout"><ShieldCheck size={15} />إضافة الملف لا تنشئ حساب تسجيل دخول. اربط UID بحساب موجود في Firebase Authentication.</div><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(null)}>إلغاء</Button><Button type="submit">{dialog === 'add' ? 'إضافة الموظف' : 'حفظ التعديلات'}</Button></div>
+        <FormField label="الاسم الكامل"><input required value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="اسم الموظف" /></FormField><FormField label="الرقم الوظيفي"><input required inputMode="numeric" pattern="[0-9]{5}" maxLength={5} value={draft.id} disabled={dialog === 'edit'} onChange={e => setDraft({ ...draft, id: e.target.value.replace(/\D/g, '').slice(0, 5) })} placeholder="خمسة أرقام" /></FormField><FormField label="البريد الإلكتروني"><input type="email" required value={draft.email} onChange={e => setDraft({ ...draft, email: e.target.value })} placeholder="name@company.com" /></FormField><FormField label="Firebase UID للحساب الموجود"><input value={draft.accountUid ?? ''} onChange={e => setDraft({ ...draft, accountUid: e.target.value.trim() || undefined })} placeholder="اختياري · من Firebase Authentication" /></FormField><FormField label="القسم"><input value={draft.department} onChange={e => setDraft({ ...draft, department: e.target.value })} placeholder="اسم القسم" /></FormField><div className="form-callout"><Smartphone size={15} />تُحدّد حالة الجهاز تلقائياً عند أول تسجيل دخول للموظف، ولا يمكن للموظف تغييرها بنفسه.</div><FormField label="حالة الحساب"><select value={draft.active ? 'active' : 'inactive'} onChange={e => setDraft({ ...draft, active: e.target.value === 'active' })}><option value="active">نشط</option><option value="inactive">غير نشط</option></select></FormField><div className="form-callout"><ShieldCheck size={15} />إضافة الملف لا تنشئ حساب تسجيل دخول. اربط UID بحساب موثق موجود في Firebase Authentication.</div><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(null)}>إلغاء</Button><Button type="submit">{dialog === 'add' ? 'إضافة الموظف' : 'حفظ التعديلات'}</Button></div>
       </form>}
     </Modal>}
     {deleteTarget && <Modal title="حذف ملف الموظف؟" description={`${deleteTarget.name} · ${deleteTarget.id}`} onClose={() => setDeleteTarget(null)}><p className="confirmation-copy">سيُحذف ملف الموظف ويُلغى دوره في النظام. حساب Firebase Authentication وسجلات الحضور والإجازات السابقة ستبقى كما هي.</p><div className="modal-actions"><Button variant="secondary" onClick={() => setDeleteTarget(null)}>إلغاء</Button><Button variant="danger" onClick={() => void deleteEmployee()}><Trash2 size={15} />حذف الملف</Button></div></Modal>}
+    {resetTarget && <Modal title="إعادة تعيين جهاز الموظف؟" description={`${resetTarget.name} · ${resetTarget.id}`} onClose={() => setResetTarget(null)}><p className="confirmation-copy">سيُسمح للجهاز المستخدم في تسجيل الدخول التالي بأن يصبح الجهاز المسجل لهذا الحساب. لا يغيّر هذا بيانات الحضور.</p><div className="modal-actions"><Button variant="secondary" onClick={() => setResetTarget(null)}>إلغاء</Button><Button onClick={() => void resetDevice()}><RotateCcw size={15} />إعادة تعيين الجهاز</Button></div></Modal>}
   </>
 }
 
@@ -297,31 +309,43 @@ export function AttendancePage() {
   </>
 }
 
-function MapCanvas({ latitude, longitude, onSelect }: { latitude: number; longitude: number; onSelect: (lat: number, lng: number) => void }) {
+function MapCanvas({ latitude, longitude, onSelect }: { latitude: number | null; longitude: number | null; onSelect: (lat: number, lng: number) => void }) {
   const elementRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const markerRef = useRef<L.CircleMarker | null>(null)
   const circleRef = useRef<L.Circle | null>(null)
   const callbackRef = useRef(onSelect)
   callbackRef.current = onSelect
+  const hasSelection = latitude !== null && longitude !== null && Number.isFinite(latitude) && Number.isFinite(longitude)
   useEffect(() => {
     if (!elementRef.current) return
-    const map = L.map(elementRef.current, { zoomControl: false }).setView([latitude, longitude], 16)
+    const initialCenter: L.LatLngExpression = hasSelection ? [latitude!, longitude!] : [26.8206, 30.8025]
+    const map = L.map(elementRef.current, { zoomControl: false }).setView(initialCenter, hasSelection ? 15 : 6)
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map)
     L.control.zoom({ position: 'bottomleft' }).addTo(map)
-    markerRef.current = L.circleMarker([latitude, longitude], { radius: 6, color: '#090909', weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(map)
-    circleRef.current = L.circle([latitude, longitude], { radius: 600, color: '#090909', weight: 1.5, fillColor: '#111', fillOpacity: 0.11 }).addTo(map)
+    if (hasSelection) {
+      markerRef.current = L.circleMarker(initialCenter, { radius: 6, color: '#090909', weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(map)
+      circleRef.current = L.circle(initialCenter, { radius: 600, color: '#090909', weight: 1.5, fillColor: '#111', fillOpacity: 0.11 }).addTo(map)
+    }
     map.on('click', (event: L.LeafletMouseEvent) => callbackRef.current(event.latlng.lat, event.latlng.lng))
     mapRef.current = map
-    return () => { map.off(); map.remove(); mapRef.current = null; markerRef.current = null; circleRef.current = null }
+    const resizeFrame = window.requestAnimationFrame(() => map.invalidateSize())
+    return () => { window.cancelAnimationFrame(resizeFrame); map.off(); map.remove(); mapRef.current = null; markerRef.current = null; circleRef.current = null }
   }, [])
   useEffect(() => {
+    if (!hasSelection) {
+      if (markerRef.current) { markerRef.current.remove(); markerRef.current = null }
+      if (circleRef.current) { circleRef.current.remove(); circleRef.current = null }
+      return
+    }
     const center = L.latLng(latitude, longitude)
-    markerRef.current?.setLatLng(center)
-    circleRef.current?.setLatLng(center)
+    if (markerRef.current) markerRef.current.setLatLng(center)
+    else markerRef.current = L.circleMarker(center, { radius: 6, color: '#090909', weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(mapRef.current!)
+    if (circleRef.current) circleRef.current.setLatLng(center)
+    else circleRef.current = L.circle(center, { radius: 600, color: '#090909', weight: 1.5, fillColor: '#111', fillOpacity: 0.11 }).addTo(mapRef.current!)
     circleRef.current?.setRadius(600)
-    mapRef.current?.panTo(center)
-  }, [latitude, longitude])
+    mapRef.current?.setView(center, Math.max(mapRef.current.getZoom(), 15))
+  }, [latitude, longitude, hasSelection])
   return <div className="leaflet-map" ref={elementRef} aria-label="خريطة اختيار موقع العمل" />
 }
 
@@ -350,13 +374,21 @@ export function LocationPage() {
     const result = await locationService.updateWorkLocation({ name: name.trim(), latitude: lat, longitude: lng, radiusMeters: 600, geofenceStatus: 'configured' })
     setNotice(result.error?.message ?? 'تم حفظ موقع العمل في Firebase بنصف قطر ٦٠٠ متر.')
   }
+  const useMyLocation = () => {
+    if (!navigator.geolocation) { setNotice('المتصفح لا يدعم تحديد الموقع. انقر على الخريطة لاختيار النقطة يدوياً.'); return }
+    navigator.geolocation.getCurrentPosition(position => {
+      setLatitude(position.coords.latitude.toFixed(6))
+      setLongitude(position.coords.longitude.toFixed(6))
+      setNotice('تم تحديد موقع جهازك للمعاينة. احفظ الموقع لاعتماده لمكان العمل.')
+    }, () => setNotice('تعذر الوصول إلى الموقع. اسمح للمتصفح باستخدام الموقع أو اختر النقطة بالنقر على الخريطة.'), { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 })
+  }
   return <>
-    <PageHeading eyebrow="إعدادات الموقع" title="الموقع والنطاق الجغرافي" description="حدد موقع المنشأة واعرض النطاق المسموح به لتسجيل الحضور." actions={<Button onClick={save}><Check size={16} />حفظ إعداد الموقع</Button>} />
+    <PageHeading eyebrow="إعدادات الموقع" title="الموقع والنطاق الجغرافي" description="حدد موقع المنشأة واعرض النطاق المسموح به لتسجيل الحضور." actions={<Button onClick={save} disabled={!valid || !name.trim()}><Check size={16} />حفظ إعداد الموقع</Button>} />
     {notice && <InlineNotice onClose={() => setNotice('')}>{notice}</InlineNotice>}
     <div className="location-layout">
-      <section className="panel map-panel"><div className="panel-heading"><div><h2>تحديد الموقع على الخريطة</h2><p>أدخل إحداثيات تقريبية أولاً، ثم اختر المركز بالنقر على الخريطة.</p></div><span className="map-provider-tag"><MapPin size={14} /> OpenStreetMap</span></div>
-        <div className="map-wrap">{valid ? <MapCanvas key="configured-map" latitude={lat} longitude={lng} onSelect={(a, b) => { setLatitude(a.toFixed(6)); setLongitude(b.toFixed(6)) }} /> : <div className="map-empty"><div className="map-empty-grid" /><div className="map-empty-copy"><div className="empty-illustration"><MapPin size={21} /></div><strong>ابدأ بتحديد مركز الموقع</strong><span>أدخل خط العرض والطول لتفعيل الخريطة التفاعلية.</span></div></div>}<div className="map-radius-tag"><span className="radius-ring" />دائرة النطاق · ٦٠٠ م</div></div>
-        <div className="map-caption"><span>انقر على الخريطة لاختيار مركز مكان العمل.</span><span>الخريطة لعرض الموقع فقط</span></div>
+      <section className="panel map-panel"><div className="panel-heading"><div><h2>تحديد الموقع على الخريطة</h2><p>انقر في الخريطة لاختيار المركز، أو أدخل الإحداثيات يدوياً.</p></div><div className="map-header-tools"><Button variant="secondary" onClick={useMyLocation}><MapPin size={14} />استخدم موقعي</Button><span className="map-provider-tag"><MapPin size={14} /> OpenStreetMap</span></div></div>
+        <div className="map-wrap"><MapCanvas latitude={valid ? lat : null} longitude={valid ? lng : null} onSelect={(a, b) => { setLatitude(a.toFixed(6)); setLongitude(b.toFixed(6)) }} />{valid && <div className="map-radius-tag"><span className="radius-ring" />دائرة النطاق · ٦٠٠ م</div>}</div>
+        <div className="map-caption"><span>{valid ? 'انقر مجدداً لنقل المركز. الدائرة ثابتة على ٦٠٠ م.' : 'تبدأ الخريطة بعرض مصر فقط؛ لم يُحفظ موقع بعد. انقر لتحديد المركز.'}</span><span>الخريطة لعرض الموقع فقط</span></div>
       </section>
       <div className="location-side">
         <section className="panel location-form-panel"><div className="panel-heading"><div><h2>بيانات موقع العمل</h2><p>الموقع المحدد الذي تعتمد عليه تجربة الحضور.</p></div><div className={`geofence-indicator ${valid ? 'configured' : ''}`}><span />{valid ? 'مُعدّ' : 'غير مُعدّ'}</div></div>

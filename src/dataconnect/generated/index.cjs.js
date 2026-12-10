@@ -49,6 +49,34 @@ exports.deleteEmployee = function deleteEmployee(dcOrVars, vars) {
 }
 ;
 
+const resetEmployeeDeviceRef = (dcOrVars, vars) => {
+  const { dc: dcInstance, vars: inputVars} = validateArgs(connectorConfig, dcOrVars, vars, true);
+  dcInstance._useGeneratedSdk();
+  return mutationRef(dcInstance, 'ResetEmployeeDevice', inputVars);
+}
+resetEmployeeDeviceRef.operationName = 'ResetEmployeeDevice';
+exports.resetEmployeeDeviceRef = resetEmployeeDeviceRef;
+
+exports.resetEmployeeDevice = function resetEmployeeDevice(dcOrVars, vars) {
+  const { dc: dcInstance, vars: inputVars } = validateArgs(connectorConfig, dcOrVars, vars, true);
+  return executeMutation(resetEmployeeDeviceRef(dcInstance, inputVars));
+}
+;
+
+const registerMyDeviceRef = (dcOrVars, vars) => {
+  const { dc: dcInstance, vars: inputVars} = validateArgs(connectorConfig, dcOrVars, vars, true);
+  dcInstance._useGeneratedSdk();
+  return mutationRef(dcInstance, 'RegisterMyDevice', inputVars);
+}
+registerMyDeviceRef.operationName = 'RegisterMyDevice';
+exports.registerMyDeviceRef = registerMyDeviceRef;
+
+exports.registerMyDevice = function registerMyDevice(dcOrVars, vars) {
+  const { dc: dcInstance, vars: inputVars } = validateArgs(connectorConfig, dcOrVars, vars, true);
+  return executeMutation(registerMyDeviceRef(dcInstance, inputVars));
+}
+;
+
 const updateAttendanceRef = (dcOrVars, vars) => {
   const { dc: dcInstance, vars: inputVars} = validateArgs(connectorConfig, dcOrVars, vars, true);
   dcInstance._useGeneratedSdk();
@@ -300,6 +328,21 @@ exports.getMyEmployeeProfile = function getMyEmployeeProfile(dcOrOptions, option
 
   const { dc: dcInstance, vars: inputVars, options: inputOpts } = validateArgsWithOptions(connectorConfig, dcOrOptions, options, undefined,false, false);
   return executeQuery(getMyEmployeeProfileRef(dcInstance, inputVars), inputOpts && { fetchPolicy: inputOpts.fetchPolicy });
+}
+;
+
+const getMyDeviceRef = (dc) => {
+  const { dc: dcInstance} = validateArgs(connectorConfig, dc, undefined);
+  dcInstance._useGeneratedSdk();
+  return queryRef(dcInstance, 'GetMyDevice');
+}
+getMyDeviceRef.operationName = 'GetMyDevice';
+exports.getMyDeviceRef = getMyDeviceRef;
+
+exports.getMyDevice = function getMyDevice(dcOrOptions, options) {
+
+  const { dc: dcInstance, vars: inputVars, options: inputOpts } = validateArgsWithOptions(connectorConfig, dcOrOptions, options, undefined,false, false);
+  return executeQuery(getMyDeviceRef(dcInstance, inputVars), inputOpts && { fetchPolicy: inputOpts.fetchPolicy });
 }
 ;
 

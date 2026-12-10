@@ -13,7 +13,8 @@ type Employee @table(name: "employees") {
 
 type Device @table(name: "devices") {
   id: UUID! @default(expr: "uuidV4()")
-  employeeFirebaseUid: String! @index
+  employeeFirebaseUid: String! @unique
+  deviceKey: String @unique
   label: String
   platform: String
   status: String! @default(value: "unassigned")

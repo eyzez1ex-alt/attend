@@ -45,6 +45,50 @@ mutation DeleteEmployee($employeeCode: String!) @auth(expr: "(auth.token.email =
   ) @check(expr: "this == 1", message: "لم يُعثر على ملف الموظف.")
 }
 
+mutation ResetEmployeeDevice($employeeCode: String!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
+  resetDevice: _execute(
+    sql: "UPDATE devices SET device_key = NULL, label = NULL, platform = NULL, status = 'unassigned', last_seen_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE employee_firebase_uid = (SELECT firebase_uid FROM employees WHERE employee_code = $1)",
+    params: [$employeeCode]
+  )
+  employee: _executeReturningFirst(
+    sql: "UPDATE employees SET device_status = 'unassigned', updated_at = CURRENT_TIMESTAMP WHERE employee_code = $1 RETURNING employee_code",
+    params: [$employeeCode]
+  ) @check(expr: "this != null", message: "لم يُعثر على الموظف لإعادة ربط الجهاز.")
+  audit: _execute(
+    sql: "INSERT INTO admin_logs (actor_uid, action, previous_value, new_value, created_at) SELECT $2, 'EMPLOYEE_DEVICE_RESET', full_name || ' · ' || employee_code, 'unassigned', CURRENT_TIMESTAMP FROM employees WHERE employee_code = $1",
+    params: [$employeeCode, {_expr: "auth.uid"}]
+  )
+}
+
+mutation RegisterMyDevice($deviceKey: String!, $label: String!, $platform: String!) @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") @transaction {
+  query @redact {
+    employee: _selectFirst(
+      sql: "SELECT employee_code FROM employees WHERE firebase_uid = $1 AND employee_code = $2 AND is_active = true LIMIT 1",
+      params: [{_expr: "auth.uid"}, {_expr: "auth.token.employeeCode"}]
+    ) @check(expr: "this != null", message: "ملف الموظف غير مرتبط بهذا الحساب أو غير نشط.")
+  }
+  device: _executeReturningFirst(
+    sql: """
+      INSERT INTO devices (employee_firebase_uid, device_key, label, platform, status, last_seen_at, created_at, updated_at)
+      VALUES ($1, $2, $3, $4, 'assigned', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      ON CONFLICT (employee_firebase_uid) DO UPDATE SET
+        device_key = EXCLUDED.device_key,
+        label = EXCLUDED.label,
+        platform = EXCLUDED.platform,
+        status = 'assigned',
+        last_seen_at = CURRENT_TIMESTAMP,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE devices.device_key IS NULL OR devices.device_key = EXCLUDED.device_key
+      RETURNING label, platform, status, last_seen_at AS "lastSeenAt"
+    """,
+    params: [{_expr: "auth.uid"}, $deviceKey, $label, $platform]
+  ) @check(expr: "this != null", message: "هذا الحساب مرتبط بجهاز آخر. اطلب من المسؤول إعادة تعيين الجهاز أولاً.")
+  _execute(
+    sql: "UPDATE employees SET device_status = 'assigned', updated_at = CURRENT_TIMESTAMP WHERE firebase_uid = $1 AND employee_code = $2",
+    params: [{_expr: "auth.uid"}, {_expr: "auth.token.employeeCode"}]
+  )
+}
+
 mutation UpdateAttendance($employeeCode: String!, $workDate: Date!, $checkInAt: Timestamp, $checkOutAt: Timestamp, $status: String!, $locationCheckStatus: String!) @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && (auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.role == 'moderator')") @transaction {
   attendance: _executeReturningFirst(
     sql: """

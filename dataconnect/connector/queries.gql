@@ -26,6 +26,18 @@ query GetMyEmployeeProfile @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail
   )
 }
 
+query GetMyDevice @auth(expr: "auth.token.email_verified == true && auth.token.role == 'employee'") {
+  devices: _select(
+    sql: """
+      SELECT label, platform, status, last_seen_at AS "lastSeenAt"
+      FROM devices
+      WHERE employee_firebase_uid = $1
+      LIMIT 1
+    """,
+    params: [{_expr: "auth.uid"}]
+  )
+}
+
 query GetMyAttendance @auth(expr: "(auth.token.email == 'yusufgibrel3@gmail.com' || auth.token.email_verified == true) && auth.token.role == 'employee'") {
   attendances: _select(
     sql: """

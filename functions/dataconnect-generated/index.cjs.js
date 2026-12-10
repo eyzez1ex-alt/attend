@@ -28,6 +28,20 @@ function deleteEmployee(dcOrVarsOrOptions, varsOrOptions, options) {
 }
 exports.deleteEmployee = deleteEmployee;
 
+function resetEmployeeDevice(dcOrVarsOrOptions, varsOrOptions, options) {
+  const { dc: dcInstance, vars: inputVars, options: inputOpts} = validateAdminArgs(connectorConfig, dcOrVarsOrOptions, varsOrOptions, options, true, true);
+  dcInstance.useGen(true);
+  return dcInstance.executeMutation('ResetEmployeeDevice', inputVars, inputOpts);
+}
+exports.resetEmployeeDevice = resetEmployeeDevice;
+
+function registerMyDevice(dcOrVarsOrOptions, varsOrOptions, options) {
+  const { dc: dcInstance, vars: inputVars, options: inputOpts} = validateAdminArgs(connectorConfig, dcOrVarsOrOptions, varsOrOptions, options, true, true);
+  dcInstance.useGen(true);
+  return dcInstance.executeMutation('RegisterMyDevice', inputVars, inputOpts);
+}
+exports.registerMyDevice = registerMyDevice;
+
 function updateAttendance(dcOrVarsOrOptions, varsOrOptions, options) {
   const { dc: dcInstance, vars: inputVars, options: inputOpts} = validateAdminArgs(connectorConfig, dcOrVarsOrOptions, varsOrOptions, options, true, true);
   dcInstance.useGen(true);
@@ -153,6 +167,13 @@ function getMyEmployeeProfile(dcOrOptions, options) {
   return dcInstance.executeQuery('GetMyEmployeeProfile', undefined, inputOpts);
 }
 exports.getMyEmployeeProfile = getMyEmployeeProfile;
+
+function getMyDevice(dcOrOptions, options) {
+  const { dc: dcInstance, options: inputOpts} = validateAdminArgs(connectorConfig, dcOrOptions, options, undefined);
+  dcInstance.useGen(true);
+  return dcInstance.executeQuery('GetMyDevice', undefined, inputOpts);
+}
+exports.getMyDevice = getMyDevice;
 
 function getMyAttendance(dcOrOptions, options) {
   const { dc: dcInstance, options: inputOpts} = validateAdminArgs(connectorConfig, dcOrOptions, options, undefined);

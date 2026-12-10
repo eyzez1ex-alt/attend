@@ -42,7 +42,7 @@ export interface MonthlyReportArchiveItem {
   formats: Array<'pdf' | 'csv'>
   storagePath?: string
 }
-export interface Device { id: string; status: 'assigned' | 'unassigned'; lastSeenAt?: string }
+export interface Device { status: 'assigned' | 'unassigned'; label?: string; platform?: string; lastSeenAt?: string }
 export interface Attendance {
   id: string
   employeeId: string

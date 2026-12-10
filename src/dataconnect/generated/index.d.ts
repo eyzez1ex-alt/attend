@@ -135,6 +135,10 @@ export interface GetMyAttendanceData {
   attendances?: unknown[] | null;
 }
 
+export interface GetMyDeviceData {
+  devices?: unknown[] | null;
+}
+
 export interface GetMyEmployeeProfileData {
   employees?: unknown[] | null;
 }
@@ -237,6 +241,17 @@ export interface RegisterCheckOutVariables {
   longitude: number;
 }
 
+export interface RegisterMyDeviceData {
+  device?: unknown | null;
+  _execute?: number | null;
+}
+
+export interface RegisterMyDeviceVariables {
+  deviceKey: string;
+  label: string;
+  platform: string;
+}
+
 export interface RejectVacationData {
   vacation?: unknown | null;
   _execute?: number | null;
@@ -245,6 +260,16 @@ export interface RejectVacationData {
 export interface RejectVacationVariables {
   id: UUIDString;
   decisionNote?: string | null;
+}
+
+export interface ResetEmployeeDeviceData {
+  resetDevice?: number | null;
+  employee?: unknown | null;
+  audit?: number | null;
+}
+
+export interface ResetEmployeeDeviceVariables {
+  employeeCode: string;
 }
 
 export interface SaveModeratorAccessData {
@@ -397,6 +422,30 @@ export const deleteEmployeeRef: DeleteEmployeeRef;
 
 export function deleteEmployee(vars: DeleteEmployeeVariables): MutationPromise<DeleteEmployeeData, DeleteEmployeeVariables>;
 export function deleteEmployee(dc: DataConnect, vars: DeleteEmployeeVariables): MutationPromise<DeleteEmployeeData, DeleteEmployeeVariables>;
+
+interface ResetEmployeeDeviceRef {
+  /* Allow users to create refs without passing in DataConnect */
+  (vars: ResetEmployeeDeviceVariables): MutationRef<ResetEmployeeDeviceData, ResetEmployeeDeviceVariables>;
+  /* Allow users to pass in custom DataConnect instances */
+  (dc: DataConnect, vars: ResetEmployeeDeviceVariables): MutationRef<ResetEmployeeDeviceData, ResetEmployeeDeviceVariables>;
+  operationName: string;
+}
+export const resetEmployeeDeviceRef: ResetEmployeeDeviceRef;
+
+export function resetEmployeeDevice(vars: ResetEmployeeDeviceVariables): MutationPromise<ResetEmployeeDeviceData, ResetEmployeeDeviceVariables>;
+export function resetEmployeeDevice(dc: DataConnect, vars: ResetEmployeeDeviceVariables): MutationPromise<ResetEmployeeDeviceData, ResetEmployeeDeviceVariables>;
+
+interface RegisterMyDeviceRef {
+  /* Allow users to create refs without passing in DataConnect */
+  (vars: RegisterMyDeviceVariables): MutationRef<RegisterMyDeviceData, RegisterMyDeviceVariables>;
+  /* Allow users to pass in custom DataConnect instances */
+  (dc: DataConnect, vars: RegisterMyDeviceVariables): MutationRef<RegisterMyDeviceData, RegisterMyDeviceVariables>;
+  operationName: string;
+}
+export const registerMyDeviceRef: RegisterMyDeviceRef;
+
+export function registerMyDevice(vars: RegisterMyDeviceVariables): MutationPromise<RegisterMyDeviceData, RegisterMyDeviceVariables>;
+export function registerMyDevice(dc: DataConnect, vars: RegisterMyDeviceVariables): MutationPromise<RegisterMyDeviceData, RegisterMyDeviceVariables>;
 
 interface UpdateAttendanceRef {
   /* Allow users to create refs without passing in DataConnect */
@@ -613,6 +662,18 @@ export const getMyEmployeeProfileRef: GetMyEmployeeProfileRef;
 
 export function getMyEmployeeProfile(options?: ExecuteQueryOptions): QueryPromise<GetMyEmployeeProfileData, undefined>;
 export function getMyEmployeeProfile(dc: DataConnect, options?: ExecuteQueryOptions): QueryPromise<GetMyEmployeeProfileData, undefined>;
+
+interface GetMyDeviceRef {
+  /* Allow users to create refs without passing in DataConnect */
+  (): QueryRef<GetMyDeviceData, undefined>;
+  /* Allow users to pass in custom DataConnect instances */
+  (dc: DataConnect): QueryRef<GetMyDeviceData, undefined>;
+  operationName: string;
+}
+export const getMyDeviceRef: GetMyDeviceRef;
+
+export function getMyDevice(options?: ExecuteQueryOptions): QueryPromise<GetMyDeviceData, undefined>;
+export function getMyDevice(dc: DataConnect, options?: ExecuteQueryOptions): QueryPromise<GetMyDeviceData, undefined>;
 
 interface GetMyAttendanceRef {
   /* Allow users to create refs without passing in DataConnect */

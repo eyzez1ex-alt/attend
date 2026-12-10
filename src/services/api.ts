@@ -18,6 +18,7 @@ import type {
   Attendance,
   AttendanceStatistics,
   AuditEntry,
+  Device,
   AuthSession,
   Employee,
   GeofenceVerification,
@@ -122,7 +123,7 @@ type AttendanceRow = {
   workDate: string; checkInAt?: string | null; checkOutAt?: string | null; status?: string | null
   locationCheckStatus?: string | null
 }
-type RowCollection<T> = { employees?: T[]; vacations?: T[]; officialHolidays?: T[]; attendances?: T[]; workLocations?: T[]; monthlyReports?: T[]; moderatorAccesses?: T[]; weeklyHolidayRules?: T[]; adminLogs?: T[] }
+type RowCollection<T> = { employees?: T[]; devices?: T[]; vacations?: T[]; officialHolidays?: T[]; attendances?: T[]; workLocations?: T[]; monthlyReports?: T[]; moderatorAccesses?: T[]; weeklyHolidayRules?: T[]; adminLogs?: T[] }
 
 const asArray = <T>(value: T[] | null | undefined): T[] => value ?? []
 const managerRole = (role: SystemRole | null | undefined) => role === 'owner' || role === 'moderator'
@@ -287,7 +288,59 @@ export const employeeService = {
     if (current.error || !current.data) return { data: null, error: current.error ?? { code: 'NOT_FOUND', message: 'لم يُعثر على الموظف.' } }
     return saveEmployeeRecord({ ...current.data, ...updates, id: current.data.id }, current.data)
   },
+  resetDevice: async (employeeCode: string): Promise<ApiResult<Employee>> => {
+    const result = await runMutation<{ reset?: number }, { employeeCode: string }>('ResetEmployeeDevice', { employeeCode })
+    if (result.error) return { data: null, error: result.error }
+    const current = await employeeService.getEmployee(employeeCode)
+    if (current.error || !current.data) return { data: null, error: current.error ?? { code: 'NOT_FOUND', message: 'لم يُعثر على الموظف.' } }
+    return { data: { ...current.data, device: 'unassigned' }, error: null }
+  },
   deleteEmployee: (id: string) => deleteEmployeeRecord(id),
+}
+
+type DeviceRow = { label?: string | null; platform?: string | null; status: string; lastSeenAt?: string | null }
+let inMemoryDeviceKey = ''
+
+function detectedDeviceIdentity() {
+  const storageKey = 'ru-here-device-installation-v1'
+  let deviceKey = ''
+  try {
+    deviceKey = window.localStorage.getItem(storageKey) ?? ''
+    if (!deviceKey) {
+      deviceKey = globalThis.crypto?.randomUUID?.() ?? `install-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      window.localStorage.setItem(storageKey, deviceKey)
+    }
+  } catch {
+    deviceKey = inMemoryDeviceKey || globalThis.crypto?.randomUUID?.() || `session-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  }
+  inMemoryDeviceKey = deviceKey
+  const agent = navigator.userAgent
+  const platform = /iPhone|iPad|iPod/i.test(agent) ? 'iOS'
+    : /Android/i.test(agent) ? 'Android'
+      : /Windows/i.test(agent) ? 'Windows'
+        : /Macintosh|Mac OS X/i.test(agent) ? 'macOS'
+          : /Linux/i.test(agent) ? 'Linux' : 'غير معروف'
+  const browser = /Edg\//i.test(agent) ? 'Edge'
+    : /Firefox\//i.test(agent) ? 'Firefox'
+      : /Chrome\//i.test(agent) ? 'Chrome'
+        : /Safari\//i.test(agent) ? 'Safari' : 'متصفح'
+  return { deviceKey, platform, label: `${platform} · ${browser}` }
+}
+
+export const deviceService = {
+  registerCurrentDevice: async (): Promise<ApiResult<Device>> => {
+    const identity = detectedDeviceIdentity()
+    const result = await runMutation<{ device?: DeviceRow }, { deviceKey: string; label: string; platform: string }>('RegisterMyDevice', identity)
+    if (result.error) return { data: null, error: result.error }
+    const device = result.data?.device
+    if (!device) return { data: null, error: { code: 'DEVICE_NOT_RETURNED', message: 'لم يُرجع النظام بيانات الجهاز المسجل.' } }
+    return { data: {
+      status: device.status.toLowerCase() === 'assigned' ? 'assigned' : 'unassigned',
+      label: device.label ?? identity.label,
+      platform: device.platform ?? identity.platform,
+      lastSeenAt: device.lastSeenAt ?? undefined,
+    }, error: null }
+  },
 }
 
 async function loadAttendanceRows(filters?: { from?: string; to?: string; employeeId?: string }): Promise<ApiResult<Attendance[]>> {

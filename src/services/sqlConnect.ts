@@ -10,6 +10,7 @@ type MutationOperation = (database: DataConnect, variables: Record<string, unkno
 const queries: Record<string, QueryOperation> = {
   ListEmployees: database => connector.listEmployees(database),
   GetMyEmployeeProfile: database => connector.getMyEmployeeProfile(database),
+  GetMyDevice: database => connector.getMyDevice(database),
   GetMyAttendance: database => connector.getMyAttendance(database),
   ListAttendanceByRange: (database, variables) => connector.listAttendanceByRange(database, variables as unknown as connector.ListAttendanceByRangeVariables),
   ListAttendanceForEmployeeByRange: (database, variables) => connector.listAttendanceForEmployeeByRange(database, variables as unknown as connector.ListAttendanceForEmployeeByRangeVariables),
@@ -28,6 +29,8 @@ const mutations: Record<string, MutationOperation> = {
   CreateEmployee: (database, variables) => connector.createEmployee(database, variables as unknown as connector.CreateEmployeeVariables),
   UpdateEmployee: (database, variables) => connector.updateEmployee(database, variables as unknown as connector.UpdateEmployeeVariables),
   DeleteEmployee: (database, variables) => connector.deleteEmployee(database, variables as unknown as connector.DeleteEmployeeVariables),
+  ResetEmployeeDevice: (database, variables) => connector.resetEmployeeDevice(database, variables as unknown as connector.ResetEmployeeDeviceVariables),
+  RegisterMyDevice: (database, variables) => connector.registerMyDevice(database, variables as unknown as connector.RegisterMyDeviceVariables),
   UpdateAttendance: (database, variables) => connector.updateAttendance(database, variables as unknown as connector.UpdateAttendanceVariables),
   CreateVacationRequest: (database, variables) => connector.createVacationRequest(database, variables as unknown as connector.CreateVacationRequestVariables),
   CreateAdminVacationRequest: (database, variables) => connector.createAdminVacationRequest(database, variables as unknown as connector.CreateAdminVacationRequestVariables),
@@ -48,6 +51,12 @@ const mutations: Record<string, MutationOperation> = {
 function apiError(error: unknown): ApiError {
   const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : 'DATACONNECT_ERROR'
   const message = error instanceof Error ? error.message : 'تعذر الاتصال بقاعدة PostgreSQL عبر Firebase SQL Connect.'
+  if (/MISSING_SCHEMA|Schema is required/i.test(message)) {
+    return { code: 'DATACONNECT_SCHEMA_MISSING', message: 'لم يُنشر مخطط قاعدة الحضور بعد. أضف ملف الموظف بعد تهيئة Cloud SQL ونشر خدمة SQL Connect.' }
+  }
+  if (/مرتبط بجهاز آخر|another device/i.test(message)) {
+    return { code: 'DEVICE_ALREADY_BOUND', message: 'هذا الحساب مرتبط بجهاز آخر. اطلب من مسؤول النظام إعادة تعيين الجهاز قبل استخدام جهاز جديد.' }
+  }
   return {
     code,
     message: code.includes('unauthorized') || code.includes('permission-denied')
