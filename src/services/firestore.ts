@@ -44,7 +44,7 @@ async function requireManager() {
 }
 
 async function requireOwner() {
-  if (normalizedEmail(user().email) !== MODERATOR_OWNER_EMAIL) throw error('permission-denied', 'إدارة المشرفين متاحة لمالك النظام فقط.')
+  if (normalizedEmail(user().email) !== MODERATOR_OWNER_EMAIL) throw error('permission-denied', 'إضافة الموظفين وربط حساباتهم متاحان لمالك النظام فقط.')
 }
 
 function rowFrom(snapshot: { id: string; data: () => DocumentData }): Row {
@@ -177,7 +177,7 @@ async function runWrite<T>(operation: string, variables: Vars): Promise<T> {
   const database = db()
   switch (operation) {
     case 'CreateEmployee': {
-      await requireManager()
+      await requireOwner()
       const employeeCode = string(variables.employeeCode)
       if (!/^\d{5}$/.test(employeeCode)) throw error('INVALID_EMPLOYEE_CODE', 'رقم الموظف يجب أن يتكون من خمسة أرقام.')
       const firebaseUid = string(variables.firebaseUid)
@@ -204,12 +204,14 @@ async function runWrite<T>(operation: string, variables: Vars): Promise<T> {
       const employee: Row = { ...before.data(), ...variables, employeeCode: code, email: normalizedEmail(variables.email), updatedAt: now() }
       delete employee.existingCode
       const newUid = string(employee.firebaseUid)
+      const oldUid = string(before.data().firebaseUid)
+      const emailChanged = normalizedEmail(before.data().email) !== normalizedEmail(employee.email)
+      if (oldUid !== newUid || emailChanged) await requireOwner()
       if (newUid) {
         const linkedAccount = await getDoc(doc(database, tables.employeeAccounts, newUid))
         if (linkedAccount.exists() && linkedAccount.data().employeeCode !== code) throw error('already-exists', 'حساب Firebase هذا مرتبط بملف موظف آخر.')
       }
       await setDoc(target, employee)
-      const oldUid = string(before.data().firebaseUid)
       if (oldUid && oldUid !== newUid) await deleteDoc(doc(database, tables.employeeAccounts, oldUid))
       if (newUid) await setDoc(doc(database, tables.employeeAccounts, newUid), { employeeCode: code, email: employee.email, isActive: employee.isActive === true, updatedAt: now() })
       await audit('تعديل ملف موظف', string(before.data().fullName), string(employee.fullName), employee)

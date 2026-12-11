@@ -51,7 +51,7 @@ No SQL Connect, Cloud SQL, Cloud Functions, Cloud Storage, paid scheduler, or se
 
 ## Account setup
 
-- Create an employee's email/password account in Firebase Authentication and verify the email. Copy its UID, then add the employee profile in the owner/manager interface with the same email, UID, and five-digit employee code.
+- Create an employee's email/password account in Firebase Authentication. Copy its UID, then have the system owner add the employee profile with the same email, UID, and five-digit employee code. Email verification is not required; only an active owner-provisioned employee link can enter the employee area.
 - The employee signs in with email, password, and that five-digit code. First sign-in records a browser installation ID. An administrator must reset the device before a different browser/device can register.
 - Only `yusufgibrel3@gmail.com` can grant or revoke moderator roles. Moderator documents are writable by that owner only; employees cannot open manager routes or access other employee records.
 

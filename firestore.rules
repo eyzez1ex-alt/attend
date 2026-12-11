@@ -63,13 +63,16 @@ service cloud.firestore {
 
     function validEmployeeAccount(uid) {
       let data = request.resource.data;
+      let employeePath = /databases/$(database)/documents/employees/$(data.employeeCode);
       return data.keys().hasOnly(['employeeCode', 'email', 'isActive', 'updatedAt'])
         && data.keys().hasAll(['employeeCode', 'email', 'isActive', 'updatedAt'])
         && data.employeeCode is string && data.employeeCode.matches('^[0-9]{5}$')
         && data.email is string && data.email.size() <= 254
         && data.isActive is bool && data.updatedAt is string
-        && exists(/databases/$(database)/documents/employees/$(data.employeeCode))
-        && get(/databases/$(database)/documents/employees/$(data.employeeCode)).data.firebaseUid == uid;
+        && exists(employeePath)
+        && get(employeePath).data.firebaseUid == uid
+        && get(employeePath).data.email == data.email
+        && get(employeePath).data.isActive == data.isActive;
     }
 
     function validAttendance() {
@@ -139,8 +142,9 @@ service cloud.firestore {
     match /employees/{employeeCode} {
       allow get: if manager() || employeeAccountMatches(request.auth.uid, employeeCode);
       allow list: if manager();
-      allow create: if manager() && validEmployee(employeeCode);
-      allow update: if (manager() && validEmployee(employeeCode)) || (signedIn()
+      allow create: if owner() && validEmployee(employeeCode);
+      allow update: if (manager() && validEmployee(employeeCode)
+        && (owner() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['firebaseUid', 'email']))) || (signedIn()
         && resource.data.firebaseUid == request.auth.uid
         && employeeAccountMatches(request.auth.uid, employeeCode)
         && validEmployee(employeeCode)
@@ -152,7 +156,10 @@ service cloud.firestore {
     match /employeeAccounts/{uid} {
       allow get: if manager() || (signedIn() && request.auth.uid == uid && (!exists(employeeAccountPath(uid)) || activeEmployee(uid)));
       allow list: if manager();
-      allow create, update: if manager() && validEmployeeAccount(uid);
+      allow create: if owner() && validEmployeeAccount(uid);
+      allow update: if manager() && validEmployeeAccount(uid)
+        && (owner() || (request.resource.data.employeeCode == resource.data.employeeCode
+          && request.resource.data.email == resource.data.email));
       allow delete: if manager();
     }
 
