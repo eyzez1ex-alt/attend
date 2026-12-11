@@ -2,6 +2,7 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
@@ -100,6 +101,22 @@ export const authService = {
     if (!firebaseAuth) return { data: null, error: { code: 'FIREBASE_NOT_CONFIGURED', message: 'إعداد Firebase غير مكتمل.' } }
     try { await sendPasswordResetEmail(firebaseAuth, email.trim()); return { data: undefined, error: null } }
     catch (error) { return { data: null, error: firebaseError(error) } }
+  },
+  resendVerificationEmail: async (email: string, password: string): Promise<ApiResult<void>> => {
+    if (!firebaseAuth) return { data: null, error: { code: 'FIREBASE_NOT_CONFIGURED', message: 'إعداد Firebase غير مكتمل.' } }
+    try {
+      const result = await signInWithEmailAndPassword(firebaseAuth, email.trim(), password)
+      if (result.user.emailVerified) {
+        await signOut(firebaseAuth)
+        return { data: null, error: { code: 'EMAIL_ALREADY_VERIFIED', message: 'البريد موثّق بالفعل. سجّل الدخول الآن.' } }
+      }
+      await sendEmailVerification(result.user)
+      await signOut(firebaseAuth)
+      return { data: undefined, error: null }
+    } catch (error) {
+      if (firebaseAuth.currentUser) await signOut(firebaseAuth).catch(() => undefined)
+      return { data: null, error: firebaseError(error) }
+    }
   },
   logout: async (): Promise<ApiResult<void>> => {
     if (!firebaseAuth) return { data: null, error: { code: 'FIREBASE_NOT_CONFIGURED', message: 'إعداد Firebase غير مكتمل.' } }
