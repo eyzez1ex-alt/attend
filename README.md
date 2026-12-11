@@ -1,22 +1,21 @@
 # RU here? — Attendance and Leave Management
 
-Arabic, RTL employee attendance frontend built with React, TypeScript and Vite. Firebase Authentication handles sign-in; Firebase SQL Connect exposes the application API over Cloud SQL for PostgreSQL. Cloud Functions handle trusted role changes and the monthly CSV report. No demo employees, attendance records, holidays, or login accounts are seeded.
+Arabic RTL employee attendance frontend built with React, TypeScript and Vite. Firebase Authentication handles sign-in and Cloud Firestore stores application records. It starts with no employees, attendance, holidays, or vacations.
 
-## Run the frontend
+## Run locally
 
 ```sh
 npm install
 npm run dev
 ```
 
-The Firebase web configuration is read from `.env.local`. Copy `.env.example` and fill in the Firebase Web App values. SQL Connect defaults in this repo are service `attendance`, connector `attendance`, and region `us-central1`; change the three `VITE_DATACONNECT_*` variables if the Firebase service is created with different names. Restart Vite after changing environment variables.
+Create `.env.local` from `.env.example` and fill in the Firebase Web App values for project `attend-d21ae`. Restart Vite after changing environment variables. Browser Firebase config is public app configuration; never add service-account credentials or passwords to Vite variables.
 
-## Firebase setup
+## Firebase setup and deployment
 
-1. In Firebase Console, open project `attend-d21ae` and enable **Authentication → Email/Password**. Create and verify `yusufgibrel3@gmail.com`; the backend grants owner access only to this verified email. No password is stored in source code.
-2. Create a **Firebase SQL Connect** service using service ID `attendance`, region `us-central1`, PostgreSQL database `attend`, and Cloud SQL instance ID `attend-d21ae-db`. If you choose other IDs, update `dataconnect/dataconnect.yaml` and the matching Vite variables.
-3. Ensure **Cloud Storage** is initialized for the Firebase project. Monthly reports are written to `monthly-reports/` and read by verified owners and moderators.
-4. Install Firebase CLI, sign in to an account that has permission to administer `attend-d21ae`, and select the project:
+1. In Firebase Console, enable **Authentication → Email/Password**. The owner identity is `yusufgibrel3@gmail.com`; the owner must sign in using the existing Firebase Authentication account. Its password is never stored in this repository.
+2. A Standard Cloud Firestore database named `(default)` is configured in `europe-west3`. Its access starts denied until the rules below are deployed.
+3. Install Firebase CLI, sign in to the account that owns `attend-d21ae`, and select the project:
 
    ```sh
    npm install -g firebase-tools
@@ -24,86 +23,60 @@ The Firebase web configuration is read from `.env.local`. Copy `.env.example` an
    firebase use attend-d21ae
    ```
 
-5. Generate the browser and Cloud Functions SQL Connect SDKs, then review and apply the schema migration:
+4. Deploy Firestore Security Rules and indexes:
 
    ```sh
-   firebase dataconnect:sdk:generate
-   firebase dataconnect:sql:migrate
+   firebase deploy --only firestore:rules,firestore:indexes
    ```
 
-   Migration mode is `COMPATIBLE`: it keeps unrelated database objects and avoids dropping tables or columns. Review the SQL preview before accepting it. Back up production data before any schema change.
+5. In Vercel, confirm that the `VITE_FIREBASE_*` environment variables reference the same Firebase project, then redeploy the `main` branch.
 
-6. Install the Functions dependencies and deploy the SQL Connect service, role-management functions, report scheduler, and Storage rules:
+No SQL Connect, Cloud SQL, Cloud Functions, Cloud Storage, paid scheduler, or server credentials are required for this frontend.
 
-   ```sh
-   npm --prefix functions install
-   firebase deploy --only dataconnect,functions,storage
-   ```
+## Firestore collections
 
-   The monthly job runs at 06:00 Cairo time on the first day of each month and creates a downloadable CSV for the preceding month. Scheduled Cloud Functions and Cloud SQL require the billing and permissions shown by Firebase/Google Cloud for the selected project.
+| Collection | Document ID | Contents |
+| --- | --- | --- |
+| `employees` | Five-digit employee code | Name, email, Firebase UID, department, active/device status. |
+| `employeeAccounts` | Firebase Auth UID | Protected role link: employee code, email, active flag. |
+| `devices` | Firebase Auth UID | Browser installation ID and detected OS/browser label. This is not a hardware identity. |
+| `attendances` | `<employee-code>_<YYYY-MM-DD>` | Employee snapshot, work date, check-in/out, claimed GPS coordinates/status and edit actor. A day counts only with both times. |
+| `vacations` | Firestore auto ID | Employee snapshot, type, date range, request/decision notes and approval status. |
+| `officialHolidays` | Firestore auto ID | Name/date/category, official source, confirmation status and notes. No dates are prefilled. |
+| `weeklyHolidayRules` | Weekday number `0`–`6` | Configured weekly days off; initially empty. |
+| `workLocations` | `primary` | Admin-selected coordinates, active status and a fixed **600 m** radius. |
+| `moderators` | Firebase Auth UID | Email, active/revoked status and owner grant metadata. |
+| `adminLogs` | Firestore auto ID | Admin actions and old/new summaries. |
+| `monthlyReports` | `YYYY-MM` | Month, generation time, manager UID, and row count. CSV is generated in the browser when downloaded. |
 
-7. In Vercel, set the `VITE_FIREBASE_*` and `VITE_DATACONNECT_*` values for the same Firebase project, then redeploy. These are browser configuration values, not Admin credentials. Never put a service-account key or user password in Vite variables.
+## Account setup
 
-## Local Firebase emulators
+- Create an employee's email/password account in Firebase Authentication and verify the email. Copy its UID, then add the employee profile in the owner/manager interface with the same email, UID, and five-digit employee code.
+- The employee signs in with email, password, and that five-digit code. First sign-in records a browser installation ID. An administrator must reset the device before a different browser/device can register.
+- Only `yusufgibrel3@gmail.com` can grant or revoke moderator roles. Moderator documents are writable by that owner only; employees cannot open manager routes or access other employee records.
 
-To run with local Authentication, Functions, Storage, and the SQL Connect emulator, set these in `.env.local`:
+## Security and free-tier limits
 
-```env
-VITE_FIREBASE_EMULATOR=true
-VITE_DATACONNECT_EMULATOR=true
-```
+`firestore.rules` defaults to denying access unless a signed-in account has the matching owner, moderator, or employee role. Rules validate field sets/types, keep employee reads scoped to their own UID, restrict employee attendance writes to their own check-in/check-out, and fix the geofence radius at exactly 600 m. `firestore.indexes.json` declares the compound date and report indexes used by the app.
 
-Then run:
+The app computes its 600 m geofence in the browser and stores the submitted coordinates. A user can tamper with browser code or GPS. Without a trusted server validation service, this is a convenience check, not proof of physical presence. Do not use it as a high-assurance payroll/security control.
 
-```sh
-firebase emulators:start --only auth,dataconnect,functions,storage
-npm run dev
-```
+The Firebase Spark no-cost quota is limited (currently 1 GiB storage, 50,000 document reads/day, 20,000 writes/day and 20,000 deletes/day for the first Firestore database). Excess usage can stop Firestore access until quotas reset; check the current Firebase pricing page before operating at scale. A fully automatic monthly job/email needs a trusted scheduled backend, which is not included on Spark. On Spark a manager generates the monthly CSV/PDF from the Reports page; the archive stores report metadata and can regenerate the file when requested.
 
-Create local test accounts yourself in the Auth Emulator UI at `http://127.0.0.1:4000`. The local database starts empty and is persisted under `dataconnect/.dataconnect/pgliteData`.
+## Changing the database
 
-## PostgreSQL schema
-
-The source of truth is `dataconnect/schema/schema.gql`; SQL Connect manages PostgreSQL migrations from this file. The database starts empty.
-
-| Table | Purpose |
-| --- | --- |
-| `employees` | Employee profile, unique 5-digit employee code, optional Firebase UID, department and active/device status. |
-| `devices` | Device assignment and last-seen metadata. |
-| `attendances` | One row per employee and Cairo work date, check-in/out timestamps and GPS readings, status and edit actor. An attendance day is complete only when both times exist. |
-| `vacations` | Employee and request snapshots, date range, type, approval and decision notes. |
-| `official_holidays` | Admin/API-supplied Egyptian holiday records; no dates are invented or preloaded. |
-| `weekly_holiday_rules` | Seven weekday settings; starts empty until the owner configures weekly days. |
-| `work_locations` | The manager-defined workplace coordinates; radius is fixed to exactly 600 m in SQL operations. |
-| `moderator_access` | Moderator email, Firebase UID, grant status and granting owner. |
-| `admin_logs` | Administrator action history, including old/new values for attendance edits and logged deletes. |
-| `monthly_reports` | Generated CSV archive metadata and record counts. |
-
-## Access and attendance rules
-
-- The verified `yusufgibrel3@gmail.com` identity is the sole owner. Only the owner can grant or revoke moderators. Functions set custom claims after checking the Firebase Auth account and verified email.
-- Moderators can manage employees, attendance, vacations, holidays, weekly days and work location. Employees receive only their own SQL Connect queries and have no manager navigation.
-- Employee role claims include a 5-digit employee code. The owner email is recognized separately and does not use employee attendance access.
-- `RegisterCheckIn` and `RegisterCheckOut` are transaction-backed SQL Connect mutations. PostgreSQL checks the active employee UID/code, work location, the exact 600 m radius, and check-in/out sequence. Client GPS status is only a user-interface preview; a browser cannot prove physical location against spoofing.
-- An attendance day counts as present only when both check-in and check-out exist. Official holidays, weekly holidays and approved vacation dates are excluded from eligible absence days.
-
-## Applying schema and data changes
-
-- Change table definitions in `dataconnect/schema/schema.gql` and API operations in `dataconnect/connector/*.gql`.
-- Regenerate both SDKs with `firebase dataconnect:sdk:generate`, review `firebase dataconnect:sql:migrate`, and deploy with `firebase deploy --only dataconnect`.
-- Ordinary record create/update/delete actions use the generated SQL Connect SDK called by `src/services/api.ts`. Employee, vacation, and holiday deletion require confirmation and write audit entries; deleting an employee keeps attendance and vacation snapshots for history. Absence reports derive missing completed days from employees, configured workdays, confirmed holidays, and approved vacations without inserting invented attendance rows.
-- `COMPATIBLE` schema mode will not remove unrelated database tables. If a table or column must be dropped, back up the database and review a deliberate migration in a separate change before applying it. Do not run broad `DROP` statements against production.
+- Record fields and all Firestore reads/writes live in `src/services/firestore.ts`; app-facing types and role/login mapping live in `src/services/api.ts` and `src/types/index.ts`.
+- Rules are in `firestore.rules`; indexes are in `firestore.indexes.json`. Edit these files, run `npm run build`, then apply with `firebase deploy --only firestore:rules,firestore:indexes`.
+- Create/edit/delete actions in the UI write Firestore documents directly. Employee, vacation and holiday deletion have confirmation dialogs. Data is permanently deleted when a delete action is confirmed; Firestore does not have SQL `DROP TABLE`. Back up/export important data before destructive changes.
+- Use the Firebase Console **Firestore Database → Data** view to inspect collections. Do not add invented employee, attendance, or holiday rows to production.
 
 ## Code map
 
-- `src/pages/`, `src/components/`: Arabic responsive screens and UI.
-- `src/services/api.ts`: typed frontend service contracts and DTO mapping.
-- `src/services/sqlConnect.ts`: Firebase SQL Connect query/mutation execution.
-- `src/services/firebase.ts`: Firebase app, Auth, Functions, Storage, and SQL Connect initialization.
-- `dataconnect/schema/schema.gql`: PostgreSQL schema.
-- `dataconnect/connector/queries.gql` and `mutations.gql`: server-side access rules and SQL operations.
-- `functions/index.js`: verified role claims and scheduled monthly CSV generation.
-- `storage.rules`: only verified owner/moderator claims can download monthly files.
+- `src/pages/`, `src/components/`: responsive Arabic interface, admin/employee routes and forms.
+- `src/services/api.ts`: typed app contracts, authentication/role resolution and DTO mapping.
+- `src/services/firestore.ts`: Firestore reads/writes and frontend attendance/location operations.
+- `src/services/firebase.ts`: Firebase App, Authentication and Firestore initialization.
+- `firestore.rules`, `firestore.indexes.json`: access controls and query indexes.
 
 ## Build
 

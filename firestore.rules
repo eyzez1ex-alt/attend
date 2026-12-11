@@ -1,0 +1,278 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // RU here? data model:
+    // employees/{5-digit-code}, employeeAccounts/{auth-uid}, devices/{auth-uid},
+    // attendances/{employee-code_YYYY-MM-DD}, vacations/{auto-id},
+    // officialHolidays/{auto-id}, weeklyHolidayRules/{0..6}, workLocations/primary,
+    // moderators/{auth-uid}, adminLogs/{auto-id}, monthlyReports/{YYYY-MM}.
+    // A user's role is resolved from Firebase Auth plus protected role documents.
+    // Browser GPS is user supplied and is not a trusted geofence security check.
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function owner() {
+      return signedIn() && request.auth.token.email == 'yusufgibrel3@gmail.com';
+    }
+
+    function moderator() {
+      let path = /databases/$(database)/documents/moderators/$(request.auth.uid);
+      return signedIn()
+        && exists(path)
+        && get(path).data.status == 'ACTIVE'
+        && get(path).data.email == request.auth.token.email;
+    }
+
+    function manager() {
+      return owner() || moderator();
+    }
+
+    function employeeAccountPath(uid) {
+      return /databases/$(database)/documents/employeeAccounts/$(uid);
+    }
+
+    function activeEmployee(uid) {
+      let path = employeeAccountPath(uid);
+      return signedIn()
+        && exists(path)
+        && get(path).data.isActive == true
+        && get(path).data.email == request.auth.token.email;
+    }
+
+    function employeeAccountMatches(uid, code) {
+      let path = employeeAccountPath(uid);
+      return activeEmployee(uid) && get(path).data.employeeCode == code;
+    }
+
+    function validEmployee(code) {
+      let data = request.resource.data;
+      return code.matches('^[0-9]{5}$')
+        && data.keys().hasAll(['employeeCode', 'fullName', 'email', 'department', 'isActive', 'deviceStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['employeeCode', 'firebaseUid', 'fullName', 'email', 'department', 'isActive', 'deviceStatus', 'createdAt', 'updatedAt'])
+        && data.employeeCode == code
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() <= 254
+        && data.department is string && data.department.size() <= 100
+        && data.isActive is bool
+        && data.deviceStatus in ['assigned', 'unassigned', 'unknown']
+        && data.createdAt is string && data.updatedAt is string
+        && (!('firebaseUid' in data) || data.firebaseUid == null || data.firebaseUid is string);
+    }
+
+    function validEmployeeAccount(uid) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['employeeCode', 'email', 'isActive', 'updatedAt'])
+        && data.keys().hasAll(['employeeCode', 'email', 'isActive', 'updatedAt'])
+        && data.employeeCode is string && data.employeeCode.matches('^[0-9]{5}$')
+        && data.email is string && data.email.size() <= 254
+        && data.isActive is bool && data.updatedAt is string
+        && exists(/databases/$(database)/documents/employees/$(data.employeeCode))
+        && get(/databases/$(database)/documents/employees/$(data.employeeCode)).data.firebaseUid == uid;
+    }
+
+    function validAttendance() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['employeeFirebaseUid', 'employeeCode', 'employeeName', 'workDate', 'checkInAt', 'checkOutAt', 'status', 'locationCheckStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['employeeFirebaseUid', 'employeeCode', 'employeeName', 'workDate', 'checkInAt', 'checkOutAt', 'checkInLatitude', 'checkInLongitude', 'checkOutLatitude', 'checkOutLongitude', 'status', 'locationCheckStatus', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.employeeFirebaseUid is string
+        && data.employeeCode is string && data.employeeCode.matches('^[0-9]{5}$')
+        && data.employeeName is string && data.employeeName.size() <= 120
+        && data.workDate is string && data.workDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (data.checkInAt == null || data.checkInAt is string)
+        && (data.checkOutAt == null || data.checkOutAt is string)
+        && data.status in ['PRESENT', 'ABSENT', 'LATE', 'ON_LEAVE', 'OFFICIAL_HOLIDAY', 'WEEKLY_HOLIDAY']
+        && data.locationCheckStatus in ['INSIDE', 'OUTSIDE', 'UNKNOWN']
+        && data.createdAt is string && data.updatedAt is string
+        && (!('checkInLatitude' in data) || data.checkInLatitude is number)
+        && (!('checkInLongitude' in data) || data.checkInLongitude is number)
+        && (!('checkOutLatitude' in data) || data.checkOutLatitude is number)
+        && (!('checkOutLongitude' in data) || data.checkOutLongitude is number)
+        && (!('updatedByUid' in data) || data.updatedByUid is string);
+    }
+
+    function validVacation() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['employeeFirebaseUid', 'employeeCode', 'employeeName', 'vacationType', 'startDate', 'endDate', 'status', 'requestNote', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['employeeFirebaseUid', 'employeeCode', 'employeeName', 'vacationType', 'startDate', 'endDate', 'totalWorkingDays', 'status', 'requestNote', 'decisionNote', 'createdByUid', 'createdAt', 'updatedAt', 'reviewedByUid', 'reviewedAt'])
+        && data.employeeFirebaseUid is string
+        && data.employeeCode is string && data.employeeCode.matches('^[0-9]{5}$')
+        && data.employeeName is string && data.employeeName.size() <= 120
+        && data.vacationType in ['ANNUAL', 'SICK', 'EMERGENCY', 'UNPAID', 'OTHER']
+        && data.startDate is string && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.endDate is string && data.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && data.endDate >= data.startDate
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && data.requestNote is string && data.requestNote.size() <= 2000
+        && data.createdByUid is string && data.createdAt is string && data.updatedAt is string
+        && (!('decisionNote' in data) || data.decisionNote is string)
+        && (!('totalWorkingDays' in data) || data.totalWorkingDays is number)
+        && (!('reviewedByUid' in data) || data.reviewedByUid is string)
+        && (!('reviewedAt' in data) || data.reviewedAt is string);
+    }
+
+    function validHoliday() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['holidayName', 'holidayDate', 'category', 'announcementSource', 'sourceUrl', 'confirmationStatus', 'notes', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['holidayName', 'holidayDate', 'category', 'announcementSource', 'sourceUrl', 'confirmationStatus', 'notes', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.holidayName is string && data.holidayName.size() >= 1 && data.holidayName.size() <= 160
+        && data.holidayDate is string && data.holidayDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.category in ['NATIONAL', 'RELIGIOUS', 'GOVERNMENT', 'POSTPONED', 'ADMIN_SPECIAL', 'WEEKLY']
+        && data.announcementSource is string && data.announcementSource.size() <= 250
+        && data.sourceUrl is string && data.sourceUrl.size() <= 1000
+        && data.confirmationStatus in ['CONFIRMED', 'PENDING']
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdByUid is string && data.createdAt is string && data.updatedAt is string;
+    }
+
+    function validWorkLocation() {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['locationName', 'latitude', 'longitude', 'radiusMeters', 'isActive', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasAll(['locationName', 'latitude', 'longitude', 'radiusMeters', 'isActive', 'updatedByUid', 'updatedAt'])
+        && data.locationName is string && data.locationName.size() <= 120
+        && data.latitude is number && data.latitude >= -90 && data.latitude <= 90
+        && data.longitude is number && data.longitude >= -180 && data.longitude <= 180
+        && data.radiusMeters == 600 && data.isActive is bool
+        && data.updatedByUid == request.auth.uid && data.updatedAt is string;
+    }
+
+    match /employees/{employeeCode} {
+      allow get: if manager() || employeeAccountMatches(request.auth.uid, employeeCode);
+      allow list: if manager();
+      allow create: if manager() && validEmployee(employeeCode);
+      allow update: if (manager() && validEmployee(employeeCode)) || (signedIn()
+        && resource.data.firebaseUid == request.auth.uid
+        && employeeAccountMatches(request.auth.uid, employeeCode)
+        && validEmployee(employeeCode)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceStatus', 'updatedAt'])
+        && request.resource.data.deviceStatus == 'assigned');
+      allow delete: if manager();
+    }
+
+    match /employeeAccounts/{uid} {
+      allow get: if manager() || (signedIn() && request.auth.uid == uid && (!exists(employeeAccountPath(uid)) || activeEmployee(uid)));
+      allow list: if manager();
+      allow create, update: if manager() && validEmployeeAccount(uid);
+      allow delete: if manager();
+    }
+
+    match /devices/{uid} {
+      allow get, list: if manager() || (signedIn() && request.auth.uid == uid && activeEmployee(uid));
+      allow create: if signedIn() && request.auth.uid == uid && activeEmployee(uid)
+        && request.resource.data.firebaseUid == uid
+        && request.resource.data.employeeCode == get(employeeAccountPath(uid)).data.employeeCode
+        && request.resource.data.deviceKey is string && request.resource.data.deviceKey.size() >= 8
+        && request.resource.data.status == 'ASSIGNED'
+        && request.resource.data.keys().hasOnly(['firebaseUid', 'employeeCode', 'deviceKey', 'label', 'platform', 'status', 'lastSeenAt']);
+      allow update: if manager() || (signedIn() && request.auth.uid == uid && activeEmployee(uid)
+        && resource.data.firebaseUid == uid
+        && request.resource.data.firebaseUid == uid
+        && request.resource.data.deviceKey == resource.data.deviceKey
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['label', 'platform', 'status', 'lastSeenAt'])
+        && request.resource.data.status == 'ASSIGNED');
+      allow delete: if manager();
+    }
+
+    match /attendances/{attendanceId} {
+      allow get, list: if manager() || (signedIn() && resource.data.employeeFirebaseUid == request.auth.uid && activeEmployee(request.auth.uid));
+      allow create: if validAttendance() && (manager() || (signedIn()
+        && request.resource.data.employeeFirebaseUid == request.auth.uid
+        && employeeAccountMatches(request.auth.uid, request.resource.data.employeeCode)
+        && request.resource.data.checkInAt is string
+        && request.resource.data.checkOutAt == null
+        && request.resource.data.status in ['PRESENT', 'LATE']
+        && request.resource.data.locationCheckStatus == 'INSIDE'));
+      allow update: if validAttendance() && (manager() || (signedIn()
+        && resource.data.employeeFirebaseUid == request.auth.uid
+        && activeEmployee(request.auth.uid)
+        && resource.data.checkInAt is string
+        && resource.data.checkOutAt == null
+        && request.resource.data.checkOutAt is string
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkOutAt', 'checkOutLatitude', 'checkOutLongitude', 'updatedAt'])));
+      allow delete: if manager();
+    }
+
+    match /vacations/{vacationId} {
+      allow get, list: if manager() || (signedIn() && resource.data.employeeFirebaseUid == request.auth.uid && activeEmployee(request.auth.uid));
+      allow create: if validVacation() && (manager() || (signedIn()
+        && request.resource.data.employeeFirebaseUid == request.auth.uid
+        && employeeAccountMatches(request.auth.uid, request.resource.data.employeeCode)
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.createdByUid == request.auth.uid));
+      allow update: if validVacation() && (manager() || (signedIn()
+        && resource.data.employeeFirebaseUid == request.auth.uid
+        && activeEmployee(request.auth.uid)
+        && resource.data.status == 'PENDING'
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vacationType', 'startDate', 'endDate', 'requestNote', 'updatedAt'])));
+      allow delete: if manager() || (signedIn() && resource.data.employeeFirebaseUid == request.auth.uid && activeEmployee(request.auth.uid) && resource.data.status == 'PENDING');
+    }
+
+    match /officialHolidays/{holidayId} {
+      allow get, list: if signedIn();
+      allow create: if manager() && validHoliday();
+      allow update: if manager() && validHoliday();
+      allow delete: if manager();
+    }
+
+    match /weeklyHolidayRules/{weekday} {
+      allow get, list: if signedIn();
+      allow create, update: if manager()
+        && request.resource.data.keys().hasOnly(['weekday', 'label', 'isEnabled', 'updatedAt', 'updatedByUid'])
+        && request.resource.data.keys().hasAll(['weekday', 'label', 'isEnabled', 'updatedAt', 'updatedByUid'])
+        && request.resource.data.weekday is int && request.resource.data.weekday >= 0 && request.resource.data.weekday <= 6
+        && request.resource.data.label is string && request.resource.data.label.size() <= 40
+        && request.resource.data.isEnabled is bool && request.resource.data.updatedAt is string
+        && request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if manager();
+    }
+
+    match /workLocations/{locationId} {
+      allow get, list: if signedIn();
+      allow create, update: if manager() && locationId == 'primary' && validWorkLocation();
+      allow delete: if manager() && locationId == 'primary';
+    }
+
+    match /moderators/{uid} {
+      allow get: if manager() || (signedIn() && request.auth.uid == uid && (!exists(/databases/$(database)/documents/moderators/$(uid)) || resource.data.email == request.auth.token.email));
+      allow list: if manager();
+      allow create, update: if owner()
+        && request.resource.data.keys().hasOnly(['firebaseUid', 'email', 'status', 'grantedByUid', 'grantedAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['firebaseUid', 'email', 'status', 'grantedByUid', 'grantedAt', 'updatedAt'])
+        && request.resource.data.firebaseUid == uid
+        && request.resource.data.email is string && request.resource.data.email.size() <= 254
+        && request.resource.data.email != 'yusufgibrel3@gmail.com'
+        && request.resource.data.status in ['ACTIVE', 'REVOKED']
+        && request.resource.data.grantedByUid == request.auth.uid
+        && request.resource.data.grantedAt is string && request.resource.data.updatedAt is string;
+      allow delete: if owner();
+    }
+
+    match /adminLogs/{logId} {
+      allow get, list: if manager();
+      allow create: if manager()
+        && request.resource.data.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'previousValue', 'newValue', 'employeeCode', 'employeeName', 'createdAt'])
+        && request.resource.data.keys().hasAll(['actorUid', 'actorEmail', 'action', 'previousValue', 'newValue', 'employeeCode', 'employeeName', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.actorEmail == request.auth.token.email
+        && request.resource.data.action is string && request.resource.data.action.size() <= 120
+        && request.resource.data.previousValue is string && request.resource.data.previousValue.size() <= 2000
+        && request.resource.data.newValue is string && request.resource.data.newValue.size() <= 2000
+        && request.resource.data.employeeCode is string && request.resource.data.employeeName is string
+        && request.resource.data.createdAt is string;
+      allow update, delete: if false;
+    }
+
+    match /monthlyReports/{reportId} {
+      allow get, list: if manager();
+      allow create, update: if manager()
+        && request.resource.data.keys().hasOnly(['reportYear', 'reportMonth', 'generatedAt', 'generatedByUid', 'recordCount'])
+        && request.resource.data.keys().hasAll(['reportYear', 'reportMonth', 'generatedAt', 'generatedByUid', 'recordCount'])
+        && request.resource.data.reportYear is int && request.resource.data.reportYear >= 2020 && request.resource.data.reportYear <= 2100
+        && request.resource.data.reportMonth is int && request.resource.data.reportMonth >= 1 && request.resource.data.reportMonth <= 12
+        && request.resource.data.generatedAt is string && request.resource.data.generatedByUid == request.auth.uid
+        && request.resource.data.recordCount is int && request.resource.data.recordCount >= 0;
+      allow delete: if manager();
+    }
+  }
+}

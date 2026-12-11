@@ -49,7 +49,7 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
         const result = await attendanceService.verifyAttendanceLocation(currentCoordinates)
         if (!result.data) {
           setState('awaiting-server')
-          setMessage(result.error?.message ?? 'تم تحديد موقع الجهاز. يلزم ربط الخدمة للتحقق من النطاق.')
+          setMessage(result.error?.message ?? 'لم يتم التحقق من الموقع. تأكد من إعداد موقع العمل في لوحة الإدارة.')
           return
         }
         if (result.data.geofenceStatus === 'outside') {
@@ -82,7 +82,7 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
       setActiveAction(null)
       if (!result.data) {
           setState('awaiting-server')
-        setMessage(result.error?.message ?? 'لم تُسجل العملية. يلزم ربط الخدمة لتسجيل الحضور والانصراف.')
+        setMessage(result.error?.message ?? 'لم تُسجل العملية. تحقق من صلاحيات Firestore واتصال الإنترنت.')
         return
       }
       if (result.data.geofenceStatus === 'outside') {
@@ -92,13 +92,13 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
       }
       if (!result.data.attendance || !result.data.attendance.checkIn || (action === 'check-out' && !result.data.attendance.checkOut)) {
         setState('awaiting-server')
-        setMessage('لم تُعتمد العملية. يجب أن يعيد الخادم سجل الحضور بعد التحقق.')
+        setMessage('لم تُحفظ العملية. تحقق من صلاحيات Firestore واتصال الإنترنت.')
         return
       }
       onAttendanceChange(result.data.attendance)
       setCoordinates(null)
       setState('recorded')
-      setMessage(action === 'check-in' ? 'حُفظ الحضور في PostgreSQL بعد إعادة فحص المسافة على الخادم. أعد فحص الموقع قبل الانصراف.' : 'حُفظ الانصراف في PostgreSQL واكتمل اليوم.')
+      setMessage(action === 'check-in' ? 'سُجل الحضور في Firestore. أعد فحص موقعك قبل الانصراف؛ فحص GPS يتم في المتصفح.' : 'سُجل الانصراف في Firestore واكتمل اليوم.')
     } catch {
       setActiveAction(null)
       setState('awaiting-server')
@@ -124,7 +124,7 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
       </button>
     </div>
     <div className={`gps-feedback ${permissionError || blockedOutside ? 'gps-error' : ''}`} role="status"><span className="gps-dot" />{message}</div>
-  </div><div className="checkin-footer"><span><ShieldCheck size={14} />الخادم يعيد فحص المسافة؛ GPS يصدر من الجهاز</span><span>{hasCheckIn && hasCheckOut ? 'اليوم مكتمل' : 'يُحتسب اليوم بعد الحضور والانصراف'}</span></div></div>
+  </div><div className="checkin-footer"><span><ShieldCheck size={14} />فحص النطاق من المتصفح؛ GPS وحده لا يثبت الموقع بأمان</span><span>{hasCheckIn && hasCheckOut ? 'اليوم مكتمل' : 'يُحتسب اليوم بعد الحضور والانصراف'}</span></div></div>
 }
 
 export function EmployeeHome() {
@@ -151,7 +151,7 @@ export function EmployeeHome() {
   return <>
     <div className="employee-greeting"><div><div className="eyebrow">مساحة الموظف</div><h1>{employee ? `مرحباً، ${employee.name}` : 'مرحباً بعودتك'}</h1><p>{employee ? `رقم الموظف ${employee.id} · ${employee.department || 'القسم غير محدد'}` : 'سيظهر اسمك ورقمك الوظيفي بعد ربط ملف الحساب.'}</p></div><div className="employee-date"><span>{date}</span><strong>{time}</strong></div></div>
     <div className="employee-home-grid"><div className="employee-main-column"><AttendanceAction attendance={todayAttendance} onAttendanceChange={setTodayAttendance} /><div className="employee-stats-grid"><MetricCard label="أيام الحضور" icon={Check} /><MetricCard label="أيام الغياب" icon={Activity} /><MetricCard label="التأخيرات" icon={TimerReset} /></div></div><div className="employee-side-column"><section className="panel today-panel"><div className="panel-heading"><div><h2>حالة اليوم</h2><p>ملخص تسجيل الحضور</p></div><Clock3 size={18} className="muted-icon" /></div><div className="today-status"><div className="status-glyph"><Clock3 size={20} /></div><div><strong>{todayAttendance?.checkOut ? 'اكتمل الحضور والانصراف' : todayAttendance?.checkIn ? 'تم الحضور، بانتظار الانصراف' : 'لا يوجد سجل اليوم'}</strong><span>{todayAttendance ? 'وصلت حالة اليوم من الخدمة.' : 'ستظهر حالتك بعد وصول سجل حقيقي.'}</span></div></div><div className="today-meta"><span>وقت الحضور</span><strong>{todayAttendance?.checkIn ?? '—'}</strong><span>وقت الانصراف</span><strong>{todayAttendance?.checkOut ?? '—'}</strong></div></section><section className="panel employee-identity"><div className="employee-id-mark">{employee?.name.slice(0, 1) ?? 'م'}</div><div><strong>بيانات الموظف</strong><p>الاسم: {employee?.name ?? '—'}<br />الرقم الوظيفي: {employee?.id ?? '—'}</p></div></section><DeviceCard state={deviceState} /></div></div>
-    <div className="employee-home-bottom"><section className="panel"><div className="panel-heading"><div><h2>آخر أيام الحضور</h2><p>سجل موجز من بياناتك</p></div><a className="text-link" href="/employee/history">عرض السجل</a></div>{todayAttendance ? <div className="today-meta"><span>التاريخ</span><strong>{todayAttendance.date}</strong><span>الحالة</span><strong><StatusBadge status={todayAttendance.status} /></strong></div> : <EmptyState title="سجل حضورك فارغ حالياً" description="ستظهر أيام الحضور هنا بعد وصول سجلات Firebase." icon="records" />}</section><section className="panel employee-policy"><div className="policy-icon"><ShieldCheck size={20} /></div><div><strong>خصوصية وموقع آمن</strong><p>يستخدم الموقع للتحقق من نطاق العمل. لا يُسجل الحضور من الواجهة وحدها، ويجب التحقق النهائي عبر الخادم.</p><span>النطاق المحدد: ٦٠٠ متر حول موقع العمل</span></div></section></div>
+    <div className="employee-home-bottom"><section className="panel"><div className="panel-heading"><div><h2>آخر أيام الحضور</h2><p>سجل موجز من بياناتك</p></div><a className="text-link" href="/employee/history">عرض السجل</a></div>{todayAttendance ? <div className="today-meta"><span>التاريخ</span><strong>{todayAttendance.date}</strong><span>الحالة</span><strong><StatusBadge status={todayAttendance.status} /></strong></div> : <EmptyState title="سجل حضورك فارغ حالياً" description="ستظهر أيام الحضور هنا بعد وصول سجلات Firebase." icon="records" />}</section><section className="panel employee-policy"><div className="policy-icon"><ShieldCheck size={20} /></div><div><strong>خصوصية وموقع آمن</strong><p>يفحص المتصفح موقعك ويكتب سجل الحضور في Firestore. يمكن تزوير GPS؛ التحقق الأمني يحتاج خادماً موثوقاً.</p><span>النطاق المحدد: ٦٠٠ متر حول موقع العمل</span></div></section></div>
     {notice && <InlineNotice>{notice}</InlineNotice>}
   </>
 }

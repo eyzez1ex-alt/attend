@@ -8,12 +8,11 @@ import {
   signOut,
   type User,
 } from 'firebase/auth'
-import { httpsCallable } from 'firebase/functions'
-import { getBytes, ref } from 'firebase/storage'
+import { doc, getDoc } from 'firebase/firestore'
 import { MODERATOR_OWNER_EMAIL } from '../constants/access'
 import { getEligibleWorkingDates, isCompletedAttendanceDay } from '../utils/attendance'
-import { firebaseApp, firebaseAuth, firebaseConfigured, firebaseFunctions, firebaseStorage } from './firebase'
-import { runMutation, runQuery } from './sqlConnect'
+import { firebaseAuth, firebaseConfigured, firebaseFirestore } from './firebase'
+import { runMutation, runQuery } from './firestore'
 import type {
   Attendance,
   AttendanceStatistics,
@@ -46,19 +45,19 @@ function firebaseError(error: unknown): ApiError {
 }
 
 async function sessionForUser(user: User): Promise<ApiResult<AuthSession>> {
-  const token = await user.getIdTokenResult()
-  const claims = token.claims
   const email = user.email?.trim().toLocaleLowerCase() ?? ''
   if (email !== MODERATOR_OWNER_EMAIL && !user.emailVerified) return { data: null, error: { code: 'EMAIL_NOT_VERIFIED', message: 'تحقق من بريد الحساب قبل تسجيل الدخول إلى مساحة النظام.' } }
   if (email === MODERATOR_OWNER_EMAIL) return { data: { userId: user.uid, email, role: 'owner' }, error: null }
-  const claimRole = claims.role
-  let role: SystemRole | null = null
-
-  if (claimRole === 'moderator') role = 'moderator'
-  else if (claimRole === 'employee') role = 'employee'
-
-  if (!role) return { data: null, error: { code: 'ROLE_NOT_CONFIGURED', message: 'تم التحقق من الحساب، لكن لم يُضف له دور نظام موثّق بعد.' } }
-  return { data: { userId: user.uid, email, role }, error: null }
+  if (!firebaseFirestore) return { data: null, error: { code: 'FIREBASE_NOT_CONFIGURED', message: 'إعداد Firestore غير مكتمل.' } }
+  const moderator = await getDoc(doc(firebaseFirestore, 'moderators', user.uid))
+  if (moderator.exists() && moderator.data().status === 'ACTIVE' && moderator.data().email?.toLocaleLowerCase() === email) {
+    return { data: { userId: user.uid, email, role: 'moderator' }, error: null }
+  }
+  const employeeAccount = await getDoc(doc(firebaseFirestore, 'employeeAccounts', user.uid))
+  if (employeeAccount.exists() && employeeAccount.data().isActive === true && employeeAccount.data().email?.toLocaleLowerCase() === email) {
+    return { data: { userId: user.uid, email, role: 'employee' }, error: null }
+  }
+  return { data: null, error: { code: 'ROLE_NOT_CONFIGURED', message: 'الحساب موثق، لكن لم يُربط بملف موظف نشط أو صلاحية مشرف.' } }
 }
 
 export const authService = {
@@ -73,9 +72,10 @@ export const authService = {
           await signOut(firebaseAuth)
           return { data: null, error: { code: 'EMPLOYEE_CODE_FORMAT', message: 'رمز الموظف يجب أن يتكون من خمسة أرقام.' } }
         }
-        const token = await result.user.getIdTokenResult()
-        const registeredCode = String(token.claims.employeeCode ?? '').trim()
-        if (!registeredCode || registeredCode !== credentials.accessCode.trim().toLocaleLowerCase()) {
+        const employeeAccount = firebaseFirestore ? await getDoc(doc(firebaseFirestore, 'employeeAccounts', result.user.uid)) : null
+        const employee = employeeAccount?.data()
+        const registeredCode = String(employee?.employeeCode ?? '').trim()
+        if (!employee || employee.isActive !== true || employee.email?.toLocaleLowerCase() !== result.user.email?.toLocaleLowerCase() || registeredCode !== credentials.accessCode.trim()) {
           await signOut(firebaseAuth)
           return { data: null, error: { code: 'EMPLOYEE_CODE_MISMATCH', message: 'رقم الموظف أو رمز الدخول غير مطابق للحساب.' } }
         }
@@ -110,7 +110,7 @@ export const authService = {
 
 type EmployeeRow = { firebaseUid?: string | null; employeeCode: string; fullName: string; email: string; department?: string | null; isActive: boolean; deviceStatus?: Employee['device'] }
 type VacationRow = {
-  id: string; employeeFirebaseUid?: string; employee?: { employeeCode: string; fullName: string } | null
+  id: string; employeeFirebaseUid?: string; employeeCode?: string; employeeName?: string; employee?: { employeeCode: string; fullName: string } | null
   vacationType: string; startDate: string; endDate: string; totalWorkingDays?: number | null; status: string
   requestNote?: string | null; decisionNote?: string | null; createdAt?: string
 }
@@ -119,7 +119,7 @@ type HolidayRow = {
   sourceUrl?: string | null; confirmationStatus: string; notes?: string | null
 }
 type AttendanceRow = {
-  employeeFirebaseUid?: string | null; employeeCode?: string; employee?: { employeeCode?: string; fullName?: string } | null
+  employeeFirebaseUid?: string | null; employeeCode?: string; employeeName?: string; employee?: { employeeCode?: string; fullName?: string } | null
   workDate: string; checkInAt?: string | null; checkOutAt?: string | null; status?: string | null
   locationCheckStatus?: string | null
 }
@@ -152,7 +152,7 @@ function mapAttendance(row: AttendanceRow): Attendance {
   return {
     id: `${row.employeeFirebaseUid ?? row.employee?.employeeCode ?? row.employeeCode ?? 'employee'}:${row.workDate}`,
     employeeId: row.employee?.employeeCode ?? row.employeeCode ?? row.employeeFirebaseUid ?? '',
-    employeeName: row.employee?.fullName ?? '',
+    employeeName: row.employee?.fullName ?? row.employeeName ?? '',
     date: row.workDate,
     checkIn: displayTime(row.checkInAt),
     checkOut: displayTime(row.checkOutAt),
@@ -176,8 +176,8 @@ function mapVacation(row: VacationRow): Vacation {
   const totalDays = Math.max(0, Math.floor((end.getTime() - start.getTime()) / 86400000) + 1)
   return {
     id: row.id,
-    employeeId: row.employee?.employeeCode ?? row.employeeFirebaseUid ?? '',
-    employeeName: row.employee?.fullName ?? '',
+    employeeId: row.employee?.employeeCode ?? row.employeeCode ?? row.employeeFirebaseUid ?? '',
+    employeeName: row.employee?.fullName ?? row.employeeName ?? '',
     type: vacationTypeLabels[row.vacationType] ?? row.vacationType,
     startDate: row.startDate,
     endDate: row.endDate,
@@ -199,15 +199,6 @@ function mapHoliday(row: HolidayRow): OfficialHoliday {
   }
 }
 
-async function updateEmployeeClaim(uid: string, email: string, employeeCode: string, enabled: boolean): Promise<ApiResult<void>> {
-  if (!firebaseFunctions) return { data: null, error: { code: 'FUNCTIONS_NOT_CONFIGURED', message: 'خدمة Firebase Functions غير مهيأة لتحديث دور حساب الموظف.' } }
-  try {
-    const call = httpsCallable<{ uid: string; email: string; employeeCode: string; enabled: boolean }, { status: string }>(firebaseFunctions, 'setEmployeeAccess')
-    await call({ uid, email: email.trim().toLowerCase(), employeeCode, enabled })
-    return { data: undefined, error: null }
-  } catch (error) { return { data: null, error: firebaseError(error) } }
-}
-
 async function saveEmployeeRecord(employee: Employee, previous?: Employee): Promise<ApiResult<Employee>> {
   if (!/^\d{5}$/.test(employee.id)) return { data: null, error: { code: 'INVALID_EMPLOYEE_CODE', message: 'رقم الموظف يجب أن يتكون من خمسة أرقام.' } }
   if (employee.name.trim().length < 2 || !employee.email.trim()) return { data: null, error: { code: 'INVALID_EMPLOYEE', message: 'أدخل الاسم والبريد الإلكتروني للموظف.' } }
@@ -220,45 +211,18 @@ async function saveEmployeeRecord(employee: Employee, previous?: Employee): Prom
     isActive: employee.active,
     deviceStatus: employee.device,
   }
-  const nextUid = employee.accountUid?.trim() ?? ''
-  const previousUid = previous?.accountUid?.trim() ?? ''
-  const shouldLinkNextAccount = Boolean(nextUid && employee.active)
-  if (shouldLinkNextAccount) {
-    const linked = await updateEmployeeClaim(nextUid, employee.email, employee.id, true)
-    if (linked.error) return { data: null, error: linked.error }
-  }
   const result = previous
     ? await runMutation<{ employee?: EmployeeRow }, typeof variables & { existingCode: string }>('UpdateEmployee', { ...variables, existingCode: previous.id })
     : await runMutation<{ employee?: EmployeeRow }, typeof variables>('CreateEmployee', variables)
-  if (result.error) {
-    if (shouldLinkNextAccount) {
-      if (nextUid === previousUid && previous?.active) await updateEmployeeClaim(nextUid, previous.email, previous.id, true)
-      else await updateEmployeeClaim(nextUid, employee.email, employee.id, false)
-    }
-    return { data: null, error: result.error }
-  }
-  if (previousUid && previousUid !== nextUid) {
-    const revoked = await updateEmployeeClaim(previousUid, previous?.email ?? '', previous?.id ?? employee.id, false)
-    if (revoked.error) return { data: null, error: revoked.error }
-  }
-  if (nextUid && !employee.active) {
-    const revoked = await updateEmployeeClaim(nextUid, employee.email, employee.id, false)
-    if (revoked.error) return { data: null, error: revoked.error }
-  }
+  if (result.error) return { data: null, error: result.error }
 
   const row = result.data?.employee
   return { data: row ? employeeFromRow(row) : employee, error: null }
 }
 
 async function deleteEmployeeRecord(employeeCode: string): Promise<ApiResult<void>> {
-  const existing = await employeeService.getEmployee(employeeCode)
-  if (existing.error || !existing.data) return { data: null, error: existing.error ?? { code: 'NOT_FOUND', message: 'لم يُعثر على ملف الموظف.' } }
   const result = await runMutation<{ deleted?: number }, { employeeCode: string }>('DeleteEmployee', { employeeCode })
   if (result.error) return { data: null, error: result.error }
-  if (existing.data.accountUid) {
-    const revoked = await updateEmployeeClaim(existing.data.accountUid, existing.data.email, existing.data.id, false)
-    if (revoked.error) return revoked
-  }
   return { data: undefined, error: null }
 }
 
@@ -362,7 +326,7 @@ async function loadAttendanceRows(filters?: { from?: string; to?: string; employ
   return result.error ? { data: null, error: result.error } : { data: asArray(result.data?.attendances).map(mapAttendance), error: null }
 }
 
-/** Derives absence rows for closed eligible workdays without inserting synthetic records into PostgreSQL. */
+/** Derives absence rows for closed eligible workdays without inserting synthetic attendance records. */
 async function loadDerivedAbsenceRows(filters?: { from?: string; to?: string; employeeId?: string }): Promise<ApiResult<Attendance[]>> {
   const session = await authService.getCurrentUser()
   if (session.error) return { data: null, error: session.error }
@@ -707,19 +671,11 @@ export const accessService = {
 }
 
 async function changeModeratorAccess(email: string, uid: string, enabled: boolean): Promise<ApiResult<import('../types').ModeratorAccess>> {
-  if (!firebaseFunctions) return { data: null, error: { code: 'FUNCTIONS_NOT_CONFIGURED', message: 'خدمة Firebase Functions غير مهيأة لتحديث صلاحيات المشرف.' } }
   const normalizedEmail = email.trim().toLowerCase()
-  const call = httpsCallable<{ uid: string; email: string; enabled: boolean }, { uid: string; email: string; status: string }>(firebaseFunctions, 'setModeratorAccess')
-  try {
-    await call({ uid, email: normalizedEmail, enabled })
-  } catch (error) { return { data: null, error: firebaseError(error) } }
   const result = await runMutation<{ moderator?: { firebaseUid: string; email: string; status: string; grantedAt: string } }, { firebaseUid: string; email: string; enabled: boolean }>(
     'SaveModeratorAccess', { firebaseUid: uid, email: normalizedEmail, enabled },
   )
-  if (result.error) {
-    try { await call({ uid, email: normalizedEmail, enabled: !enabled }) } catch { /* report the original persistence error */ }
-    return { data: null, error: result.error }
-  }
+  if (result.error) return { data: null, error: result.error }
   return { data: {
     id: uid, email: normalizedEmail, status: enabled ? 'active' : 'revoked',
     grantedAt: result.data?.moderator?.grantedAt ?? new Date().toISOString(),
@@ -742,15 +698,15 @@ export const auditService = {
   },
 }
 
-type MonthlyReportRow = { reportYear: number; reportMonth: number; storagePath?: string | null; generatedAt?: string | null }
+type MonthlyReportRow = { reportYear: number; reportMonth: number; generatedAt?: string | null }
 export const monthlyReportService = {
   getSchedule: async (): Promise<ApiResult<import('../types').MonthlyReportSchedule>> => ({
-    data: { enabled: true, cadence: 'monthly', generationWindow: 'after-month-close', recipientRole: 'moderator', formats: ['csv'] },
+    data: { enabled: false, cadence: 'monthly', generationWindow: 'after-month-close', recipientRole: 'moderator', formats: ['csv'] },
     error: null,
   }),
   updateSchedule: async (_schedule: import('../types').MonthlyReportSchedule): Promise<ApiResult<import('../types').MonthlyReportSchedule>> => ({
     data: null,
-    error: { code: 'SCHEDULE_MANAGED_BY_BACKEND', message: 'يُنشأ التقرير تلقائياً في أول يوم من كل شهر. تغيير موعد Cloud Scheduler يتم من إعدادات Firebase Functions.' },
+    error: { code: 'SCHEDULE_UNAVAILABLE_ON_SPARK', message: 'إنشاء التقارير المجدول يحتاج إلى خدمة خلفية مدفوعة. على الخطة المجانية يمكن للمالك والمشرف إنشاء التقرير وتنزيله من هذه الصفحة.' },
   }),
   listReports: async (): Promise<ApiResult<import('../types').MonthlyReportArchiveItem[]>> => {
     const result = await runQuery<RowCollection<MonthlyReportRow>, Record<string, never>>('ListMonthlyReports', {})
@@ -758,23 +714,22 @@ export const monthlyReportService = {
     return { data: asArray(result.data?.monthlyReports).map(item => ({
       id: `${item.reportYear}-${String(item.reportMonth).padStart(2, '0')}`,
       year: item.reportYear, month: item.reportMonth, generatedAt: item.generatedAt ?? '',
-      storagePath: item.storagePath ?? undefined,
-      formats: item.storagePath?.toLocaleLowerCase().endsWith('.pdf') ? ['pdf'] : item.storagePath ? ['csv'] : [],
+      formats: ['csv'],
     })), error: null }
   },
   getReport: attendanceService.getMonthlyAttendanceReport,
+  archiveReport: async (year: number, month: number, recordCount: number): Promise<ApiResult<void>> => {
+    const result = await runMutation<{ archived: boolean }, { year: number; month: number; recordCount: number }>('SaveMonthlyReportArchive', { year, month, recordCount })
+    return result.error ? { data: null, error: result.error } : { data: undefined, error: null }
+  },
   downloadReport: async (item: import('../types').MonthlyReportArchiveItem): Promise<ApiResult<string>> => {
-    if (!item.storagePath) return { data: null, error: { code: 'REPORT_FILE_NOT_READY', message: 'لم يُرفق ملف تنزيل بهذا التقرير بعد.' } }
-    if (!item.storagePath.startsWith('monthly-reports/')) return { data: null, error: { code: 'INVALID_REPORT_PATH', message: 'مسار التقرير غير صالح.' } }
-    if (!firebaseStorage || !firebaseApp) return { data: null, error: { code: 'FIREBASE_NOT_CONFIGURED', message: 'إعداد Firebase غير مكتمل.' } }
-    try {
-      const bytes = await getBytes(ref(firebaseStorage, item.storagePath))
-      const contentType = item.storagePath.toLocaleLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/csv;charset=utf-8'
-      const objectUrl = URL.createObjectURL(new Blob([bytes], { type: contentType }))
-      return { data: objectUrl, error: null }
-    } catch (error) {
-      const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : 'STORAGE_ERROR'
-      return { data: null, error: { code, message: 'تعذر تنزيل التقرير. تحقق من صلاحية المشرف ووجود الملف في التخزين.' } }
-    }
+    const report = await attendanceService.getMonthlyAttendanceReport(item.year, item.month)
+    if (report.error || !report.data) return { data: null, error: report.error ?? { code: 'REPORT_EMPTY', message: 'تعذر إعداد التقرير لهذا الشهر.' } }
+    const escape = (value: unknown) => '"' + String(value ?? '').replace(/"/g, '""') + '"'
+    const lines = [
+      ['الموظف', 'الرقم الوظيفي', 'التاريخ', 'الحضور', 'الانصراف', 'الحالة'],
+      ...report.data.attendance.map(row => [row.employeeName, row.employeeId, row.date, row.checkIn ?? '', row.checkOut ?? '', row.status]),
+    ].map(line => line.map(escape).join(',')).join('\r\n')
+    return { data: URL.createObjectURL(new Blob(['\ufeff', lines], { type: 'text/csv;charset=utf-8' })), error: null }
   },
 }
