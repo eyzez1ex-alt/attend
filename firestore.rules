@@ -95,6 +95,12 @@ service cloud.firestore {
         && (!('updatedByUid' in data) || data.updatedByUid is string);
     }
 
+    function ownsAttendancePath(uid, attendanceId) {
+      let accountPath = employeeAccountPath(uid);
+      return activeEmployee(uid)
+        && attendanceId.matches('^' + get(accountPath).data.employeeCode + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
     function validVacation() {
       let data = request.resource.data;
       return data.keys().hasAll(['employeeFirebaseUid', 'employeeCode', 'employeeName', 'vacationType', 'startDate', 'endDate', 'status', 'requestNote', 'createdByUid', 'createdAt', 'updatedAt'])
@@ -181,7 +187,10 @@ service cloud.firestore {
     }
 
     match /attendances/{attendanceId} {
-      allow get, list: if manager() || (signedIn() && resource.data.employeeFirebaseUid == request.auth.uid && activeEmployee(request.auth.uid));
+      allow get: if manager() && signedIn() || (signedIn() && ownsAttendancePath(request.auth.uid, attendanceId)
+        && (!exists(/databases/$(database)/documents/attendances/$(attendanceId))
+          || resource.data.employeeFirebaseUid == request.auth.uid));
+      allow list: if manager() || (signedIn() && resource.data.employeeFirebaseUid == request.auth.uid && activeEmployee(request.auth.uid));
       allow create: if validAttendance() && (manager() || (signedIn()
         && request.resource.data.employeeFirebaseUid == request.auth.uid
         && employeeAccountMatches(request.auth.uid, request.resource.data.employeeCode)
