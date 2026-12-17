@@ -696,7 +696,7 @@ export const locationService = {
   getWorkLocations: async (): Promise<ApiResult<WorkLocation[]>> => {
     const result = await runQuery<RowCollection<WorkLocationRow>, Record<string, never>>('GetActiveWorkLocation', {})
     if (result.error) return { data: null, error: result.error }
-    return { data: asArray(result.data?.workLocations).filter(row => typeof row.latitude === 'number' && typeof row.longitude === 'number').map(row => ({
+    return { data: asArray(result.data?.workLocations).filter(row => row.isActive && typeof row.latitude === 'number' && typeof row.longitude === 'number').map(row => ({
       id: row.id ?? '', name: row.locationName, latitude: Number(row.latitude), longitude: Number(row.longitude), radiusMeters: Number(row.radiusMeters),
       geofenceStatus: row.isActive && Number(row.radiusMeters) > 0 ? 'configured' : 'not-configured',
     })), error: null }

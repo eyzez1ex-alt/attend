@@ -33,14 +33,6 @@
       ]
     },
     {
-      "collectionGroup": "workLocations",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "isActive", "order": "ASCENDING" },
-        { "fieldPath": "locationName", "order": "ASCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "monthlyReports",
       "queryScope": "COLLECTION",
       "fields": [

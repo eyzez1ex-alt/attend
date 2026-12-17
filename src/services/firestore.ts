@@ -212,7 +212,7 @@ async function runRead<T>(operation: string, variables: Vars): Promise<T> {
       return { officialHolidays: holiday.exists() ? [rowFrom(holiday)] : [] } as T
     }
     case 'GetActiveWorkLocation': {
-      return { workLocations: await queryRows(tables.locations, [where('isActive', '==', true), orderBy('locationName')]) } as T
+      return { workLocations: await queryRows(tables.locations, [orderBy('locationName')]) } as T
     }
     case 'ListWeeklyHolidayRules':
       return { weeklyHolidayRules: await queryRows(tables.weekly, [where('isEnabled', '==', true), orderBy('weekday')]) } as T
