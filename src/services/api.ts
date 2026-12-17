@@ -253,7 +253,7 @@ async function saveEmployeeRecord(employee: Employee, previous?: Employee): Prom
     firebaseUid: employee.accountUid?.trim() || null,
     fullName: employee.name.trim(),
     email: employee.email.trim().toLowerCase(),
-    department: employee.department.trim() || null,
+    department: employee.department.trim(),
     weeklyOffDays: employee.weeklyOffDays ?? [],
     monthlyOffDates: employee.monthlyOffDates ?? [],
     shiftId: employee.shiftId ?? '',
@@ -730,6 +730,10 @@ export const departmentService = {
     const key = id ?? name.trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
     const result = await runMutation<{ department_saved?: boolean }, { id: string; name: string; active: boolean }>('SaveDepartment', { id: key, name: name.trim(), active: true })
     return result.error ? { data: null, error: result.error } : { data: { id: key, name: name.trim(), active: true }, error: null }
+  },
+  deleteDepartment: async (id: string): Promise<ApiResult<void>> => {
+    const result = await runMutation<{ department_deleted?: boolean }, { id: string }>('DeleteDepartment', { id })
+    return result.error ? { data: null, error: result.error } : { data: undefined, error: null }
   },
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Building2, Check, ClipboardCheck, Plus, ShieldCheck, Timer } from 'lucide-react'
+import { Building2, Check, ClipboardCheck, Plus, ShieldCheck, Timer, Trash2, UserRoundPlus } from 'lucide-react'
 import type { Department, Employee, EmployeeRequest, WorkShift } from '../types'
 import { Button, EmptyState, FormField, Modal, PageHeading, StatusBadge } from '../components/UI'
 import { departmentService, employeeRequestService, employeeService, shiftService } from '../services/api'
@@ -18,6 +18,10 @@ export function DepartmentsPage() {
   const [employees, setEmployees] = useState<Employee[]>([])
   const [name, setName] = useState('')
   const [showCreate, setShowCreate] = useState(false)
+  const [assignDepartment, setAssignDepartment] = useState<Department | null>(null)
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState('')
+  const [deleteDepartmentTarget, setDeleteDepartmentTarget] = useState<Department | null>(null)
+  const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const refresh = async () => {
     const [d, e] = await Promise.all([departmentService.getDepartments(), employeeService.getEmployees()])
@@ -32,12 +36,38 @@ export function DepartmentsPage() {
     setDepartments(items => [...items.filter(item => item.id !== result.data!.id), result.data!].sort((a, b) => a.name.localeCompare(b.name)))
     setName(''); setShowCreate(false); setNotice('تم إنشاء القسم.')
   }
+  const assignEmployee = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!assignDepartment || !selectedEmployeeId) return
+    const employee = employees.find(item => item.id === selectedEmployeeId)
+    if (!employee) { setNotice('لم يُعثر على الموظف المختار.'); return }
+    setBusy(true)
+    const result = await employeeService.updateEmployee(employee.id, { department: assignDepartment.id })
+    setBusy(false)
+    if (result.error) { setNotice(result.error.message); return }
+    if (result.data) setEmployees(current => current.map(item => item.id === result.data!.id ? result.data! : item))
+    setNotice(`تم إسناد ${employee.name} إلى قسم ${assignDepartment.name}.`)
+    setAssignDepartment(null); setSelectedEmployeeId('')
+  }
+  const deleteDepartment = async () => {
+    if (!deleteDepartmentTarget) return
+    setBusy(true)
+    const result = await departmentService.deleteDepartment(deleteDepartmentTarget.id)
+    setBusy(false)
+    if (result.error) { setNotice(result.error.message); setDeleteDepartmentTarget(null); return }
+    setDepartments(current => current.filter(item => item.id !== deleteDepartmentTarget.id))
+    setEmployees(current => current.map(employee => employee.department === deleteDepartmentTarget.id ? { ...employee, department: '' } : employee))
+    setNotice(`تم حذف قسم ${deleteDepartmentTarget.name} وإزالة إسناد موظفيه مع الاحتفاظ بملفاتهم وسجلاتهم.`)
+    setDeleteDepartmentTarget(null)
+  }
   const countFor = (id: string) => employees.filter(employee => employee.department === id).length
   return <>
     <PageHeading eyebrow="هيكل المؤسسة" title="الأقسام" description="أنشئ أقسام المؤسسة ثم أضف الموظفين من داخل القسم. يستطيع المشرفون والمديرون استعراض جميع الأقسام." actions={isOwner && <Button onClick={() => setShowCreate(true)}><Plus size={16} />إضافة قسم</Button>} />
     {notice && <div className={noticeStyle} role="status">{notice}</div>}
-    {!departments.length ? <section className="panel empty-panel"><EmptyState title="لا توجد أقسام بعد" description={isOwner ? 'أضف أول قسم لبدء تنظيم الموظفين.' : 'سيظهر هنا كل قسم يضيفه مالك النظام.'} icon="records" action={isOwner && <Button onClick={() => setShowCreate(true)}><Plus size={16} />إضافة قسم</Button>} /></section> : <div className="department-grid">{departments.map(department => <article className="panel department-card" key={department.id}><div className="department-card-head"><span className="icon-tile"><Building2 size={19} /></span><StatusBadge status={department.active ? 'approved' : 'rejected'}>{department.active ? 'نشط' : 'متوقف'}</StatusBadge></div><h2>{department.name}</h2><p>{countFor(department.id)} موظف</p><div className="department-actions"><Button variant="secondary" onClick={() => navigate(`/admin/employees?department=${encodeURIComponent(department.id)}`)}>عرض الموظفين</Button>{canAddEmployees && <Button onClick={() => navigate(`/admin/employees?department=${encodeURIComponent(department.id)}&new=1`)}><Plus size={15} />إضافة موظف</Button>}</div></article>)}</div>}
+    {!departments.length ? <section className="panel empty-panel"><EmptyState title="لا توجد أقسام بعد" description={isOwner ? 'أضف أول قسم لبدء تنظيم الموظفين.' : 'سيظهر هنا كل قسم يضيفه مالك النظام.'} icon="records" action={isOwner && <Button onClick={() => setShowCreate(true)}><Plus size={16} />إضافة قسم</Button>} /></section> : <div className="department-grid">{departments.map(department => <article className="panel department-card" key={department.id}><div className="department-card-head"><span className="icon-tile"><Building2 size={19} /></span><StatusBadge status={department.active ? 'approved' : 'rejected'}>{department.active ? 'نشط' : 'متوقف'}</StatusBadge></div><h2>{department.name}</h2><p>{countFor(department.id)} موظف</p><div className="department-actions"><Button variant="secondary" onClick={() => navigate(`/admin/employees?department=${encodeURIComponent(department.id)}`)}>عرض الموظفين</Button>{canAddEmployees && <><Button onClick={() => { setAssignDepartment(department); setSelectedEmployeeId('') }}><UserRoundPlus size={15} />إضافة أو نقل موظف</Button><Button variant="secondary" onClick={() => navigate(`/admin/employees?department=${encodeURIComponent(department.id)}&new=1`)}><Plus size={15} />موظف جديد</Button></>}{isOwner && <Button variant="danger" aria-label={`حذف قسم ${department.name}`} onClick={() => setDeleteDepartmentTarget(department)}><Trash2 size={15} />حذف القسم</Button>}</div></article>)}</div>}
     {showCreate && <Modal title="إضافة قسم" description="اختر اسماً واضحاً للقسم. تُنشأ الأقسام بواسطة مالك النظام." onClose={() => setShowCreate(false)}><form className="modal-form" onSubmit={add}><FormField label="اسم القسم"><input required minLength={2} maxLength={80} value={name} onChange={event => setName(event.target.value)} /></FormField><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setShowCreate(false)}>إلغاء</Button><Button type="submit"><Plus size={15} />إنشاء القسم</Button></div></form></Modal>}
+    {assignDepartment && <Modal title={`إضافة أو نقل موظف إلى ${assignDepartment.name}`} description="اختر موظفاً موجوداً. سيُنقل ملفه من قسمه الحالي دون إنشاء سجل موظف مكرر." onClose={() => { if (!busy) { setAssignDepartment(null); setSelectedEmployeeId('') } }}><form className="modal-form" onSubmit={assignEmployee}><FormField label="الموظف"><select required value={selectedEmployeeId} onChange={event => setSelectedEmployeeId(event.target.value)}><option value="">اختر موظفاً</option>{employees.filter(employee => employee.department !== assignDepartment.id).map(employee => { const currentDepartment = departments.find(item => item.id === employee.department)?.name; return <option key={employee.id} value={employee.id}>{employee.name} · {employee.id} · {currentDepartment || 'دون قسم'}</option> })}</select></FormField><div className="form-callout">الموظف يحتفظ برقم هويته الوظيفية وسجلاته، ويتغير القسم المسجل في ملفه فقط.</div><div className="modal-actions"><Button type="button" variant="secondary" disabled={busy} onClick={() => setAssignDepartment(null)}>إلغاء</Button><Button type="submit" disabled={busy || !selectedEmployeeId}><UserRoundPlus size={15} />{busy ? 'جارٍ الحفظ…' : 'إسناد إلى القسم'}</Button></div></form></Modal>}
+    {deleteDepartmentTarget && <Modal title="حذف القسم؟" description={deleteDepartmentTarget.name} onClose={() => { if (!busy) setDeleteDepartmentTarget(null) }}><p className="confirmation-copy">سيُحذف القسم، وتُزال عضوية موظفيه من القسم مع إبقاء ملفاتهم وحساباتهم وسجلات الحضور والإجازات كما هي.</p><div className="modal-actions"><Button variant="secondary" disabled={busy} onClick={() => setDeleteDepartmentTarget(null)}>إلغاء</Button><Button variant="danger" disabled={busy} onClick={() => void deleteDepartment()}><Trash2 size={15} />{busy ? 'جارٍ الحذف…' : 'حذف القسم'}</Button></div></Modal>}
   </>
 }
 

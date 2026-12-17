@@ -1,5 +1,5 @@
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, runTransaction, setDoc, updateDoc, where,
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, runTransaction, setDoc, updateDoc, where, writeBatch,
   type DocumentData, type QueryConstraint,
 } from 'firebase/firestore'
 import { MODERATOR_OWNER_EMAIL } from '../constants/access'
@@ -540,6 +540,25 @@ async function runWrite<T>(operation: string, variables: Vars): Promise<T> {
       if (!id || name.length < 2 || name.length > 80) throw error('INVALID_DEPARTMENT', 'اكتب اسماً صالحاً للقسم.')
       await setDoc(doc(database, tables.departments, id), { name, isActive: variables.active !== false, updatedByUid: current.uid, updatedAt: now(), createdAt: string(variables.createdAt) || now() }, { merge: true })
       return { department_saved: true } as T
+    }
+    case 'DeleteDepartment': {
+      await requireOwner()
+      const id = string(variables.id).trim()
+      if (!id) throw error('INVALID_DEPARTMENT', 'اختر قسماً صالحاً للحذف.')
+      const departmentRef = doc(database, tables.departments, id)
+      const department = await getDoc(departmentRef)
+      if (!department.exists()) throw error('NOT_FOUND', 'لم يُعثر على القسم المطلوب.')
+      const assignedEmployees = await queryRows(tables.employees, [where('department', '==', id)])
+      for (let offset = 0; offset < assignedEmployees.length; offset += 450) {
+        const batch = writeBatch(database)
+        for (const employee of assignedEmployees.slice(offset, offset + 450)) {
+          batch.update(doc(database, tables.employees, string(employee.employeeCode ?? employee.id)), { department: '', updatedAt: now() })
+        }
+        await batch.commit()
+      }
+      await deleteDoc(departmentRef)
+      await audit('حذف قسم', string(department.data()?.name), `أُزيل القسم وأُلغي إسناد ${assignedEmployees.length} موظفاً`)
+      return { department_deleted: true } as T
     }
     case 'SaveWorkShift': {
       await requireOwnerOrManager()
