@@ -709,11 +709,11 @@ export const locationService = {
     if (!Number.isInteger(location.radiusMeters) || location.radiusMeters < 10 || location.radiusMeters > 10000 || !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude) || Math.abs(location.latitude) > 90 || Math.abs(location.longitude) > 180) {
       return { data: null, error: { code: 'INVALID_LOCATION', message: 'الإحداثيات غير صالحة؛ يجب أن يكون نصف القطر بين ١٠ و١٠٠٠٠ متر.' } }
     }
-    const result = await runMutation<{ workLocation_upsert?: unknown }, { id?: string; locationName: string; latitude: number; longitude: number; radiusMeters: number }>('SaveWorkLocation', {
+    const result = await runMutation<{ workLocation_upsert?: { id?: string } }, { id?: string; locationName: string; latitude: number; longitude: number; radiusMeters: number }>('SaveWorkLocation', {
       id: location.id, locationName: location.name.trim(), latitude: location.latitude, longitude: location.longitude, radiusMeters: location.radiusMeters,
     })
     if (result.error) return { data: null, error: result.error }
-    return { data: { ...location, geofenceStatus: 'configured' }, error: null }
+    return { data: { ...location, id: result.data?.workLocation_upsert?.id ?? location.id, geofenceStatus: 'configured' }, error: null }
   },
   deleteWorkLocation: async (id: string): Promise<ApiResult<void>> => {
     const result = await runMutation<{ workLocation_deleted?: boolean }, { id: string }>('DeleteWorkLocation', { id })

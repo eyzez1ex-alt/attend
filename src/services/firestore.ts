@@ -672,7 +672,7 @@ async function runWrite<T>(operation: string, variables: Vars): Promise<T> {
       const location = { locationName: string(variables.locationName).trim(), latitude, longitude, radiusMeters, isActive: variables.isActive !== false, updatedByUid: current.uid, updatedAt: now() }
       await setDoc(doc(database, tables.locations, locationId), location, { merge: true })
       await audit('تحديث موقع العمل', '', location.locationName + ' · ' + latitude + ', ' + longitude + ' · ' + radiusMeters + 'm')
-      return { workLocation_upsert: true } as T
+      return { workLocation_upsert: { id: locationId } } as T
     }
     case 'DeleteWorkLocation': {
       await requireOwnerOrManager()

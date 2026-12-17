@@ -24,7 +24,7 @@ export default function LocationManagementPage() {
     setLoading(true)
     const result = await locationService.getWorkLocations()
     if (result.error) setNotice(result.error.message)
-    setLocations(result.data ?? [])
+    else setLocations(result.data ?? [])
     setLoading(false)
   }
   useEffect(() => { void reload() }, [])
@@ -77,7 +77,6 @@ export default function LocationManagementPage() {
     if (result.error) { setNotice(result.error.message); return }
     setLocations(current => draft.id ? current.map(item => item.id === draft.id ? result.data! : item) : [...current, result.data!])
     setDraft({ ...blankLocation, id: undefined }); setNotice('تم حفظ موقع الحضور ونطاقه.')
-    await reload()
   }
   const remove = async (location: WorkLocation) => {
     if (!location.id || !window.confirm(`حذف موقع «${location.name}»؟`)) return
