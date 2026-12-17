@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Activity, ArrowDownToLine, ArrowUpRight, CalendarDays, CalendarRange, Check, CircleAlert, Clock3, Download, FileSpreadsheet, FileText, Filter, MapPin, Pencil, Plus, RotateCcw, Search, ShieldCheck, Smartphone, Trash2, UserPlus, Users, X } from 'lucide-react'
-import L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import type { Attendance, AttendanceStatus, AuditEntry, Employee, ModeratorAccess, MonthlyReportArchiveItem, OfficialHoliday, Vacation } from '../types'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import type { Attendance, AttendanceStatus, AuditEntry, Employee, ModeratorAccess, MonthlyReportArchiveItem, OfficialHoliday, Vacation, WorkShift } from '../types'
 import { Button, EmptyState, FormField, MetricCard, Modal, MonthCalendar, PageHeading, StatusBadge, type CalendarMark } from '../components/UI'
 import { MODERATOR_OWNER_EMAIL, canDownloadModeratorReports, canGrantModeratorAccess } from '../constants/access'
 import { useAuthSession } from '../hooks/useAuthSession'
-import { accessService, attendanceService, auditService, employeeService, holidayService, locationService, monthlyReportService, vacationService, weeklyHolidayService } from '../services/api'
+import { accessService, attendanceService, auditService, departmentService, employeeRequestService, employeeService, holidayService, managerService, monthlyReportService, shiftService, vacationService, weeklyHolidayService } from '../services/api'
 import { countCompletedAttendanceDays } from '../utils/attendance'
 
 const holidayLabels: Record<OfficialHoliday['category'], string> = { national: 'وطنية', religious: 'دينية', government: 'بقرار حكومي', postponed: 'مؤجلة رسمياً', special: 'مناسبة خاصة', weekly: 'أسبوعية' }
@@ -64,7 +62,7 @@ export function AdminOverview() {
       setLoading(false)
     }).catch(() => {
       if (!active) return
-      setNotice('تعذر تحميل لوحة المتابعة. تحقق من إعداد Firebase Firestore والاتصال بالإنترنت.')
+      setNotice('تعذر تحميل لوحة المتابعة. تحقق من اتصال الإنترنت وإعداد الخدمة.')
       setLoading(false)
     })
     return () => { active = false }
@@ -122,15 +120,18 @@ export function AdminOverview() {
 }
 
 type EmployeeDraft = Omit<Employee, 'id'> & { id: string }
-const blankEmployee: EmployeeDraft = { id: '', name: '', email: '', department: '', active: true, device: 'unassigned' }
+const blankEmployee: EmployeeDraft = { id: '', name: '', email: '', department: '', weeklyOffDays: [], monthlyOffDates: [], shiftId: '', active: true, device: 'unassigned' }
 export function EmployeesPage() {
   const navigate = useNavigate()
   const { session } = useAuthSession()
   const isOwner = session?.role === 'owner'
+  const canManageTeam = isOwner || session?.role === 'manager'
+  const [searchParams, setSearchParams] = useSearchParams()
   const [employees, setEmployees] = useState<Employee[]>([])
   const [query, setQuery] = useState('')
   const [department, setDepartment] = useState('')
   const [status, setStatus] = useState('')
+  const [departmentOptions, setDepartmentOptions] = useState<{ id: string; name: string }[]>([])
   const [dialog, setDialog] = useState<'add' | 'edit' | 'details' | null>(null)
   const [draft, setDraft] = useState<EmployeeDraft>(blankEmployee)
   const [notice, setNotice] = useState('')
@@ -138,24 +139,32 @@ export function EmployeesPage() {
   const [resetTarget, setResetTarget] = useState<Employee | null>(null)
   useEffect(() => {
     let active = true
-    employeeService.getEmployees().then(result => {
+    Promise.all([employeeService.getEmployees(), departmentService.getDepartments()]).then(([result, departmentResult]) => {
       if (!active) return
-      if (result.error) setNotice(result.error.message)
-      else setEmployees(result.data ?? [])
+      if (result.error || departmentResult.error) setNotice(result.error?.message ?? departmentResult.error?.message ?? '')
+      setEmployees(result.data ?? [])
+      setDepartmentOptions((departmentResult.data ?? []).filter(item => item.active).map(({ id, name }) => ({ id, name })))
     })
     return () => { active = false }
   }, [])
+  useEffect(() => {
+    const departmentId = searchParams.get('department') ?? ''
+    if (departmentId) setDepartment(departmentId)
+    if (searchParams.get('new') === '1' && canManageTeam) {
+      setDraft({ ...blankEmployee, department: departmentId }); setDialog('add')
+      setSearchParams(departmentId ? { department: departmentId } : {}, { replace: true })
+    }
+  }, [searchParams, canManageTeam, setSearchParams])
   const filtered = employees.filter(e => `${e.name} ${e.id} ${e.email}`.toLowerCase().includes(query.toLowerCase()) && (!department || e.department === department) && (!status || (status === 'active' ? e.active : !e.active)))
-  const departments = [...new Set(employees.map(e => e.department).filter(Boolean))]
-  const startAdd = () => { setDraft(blankEmployee); setDialog('add') }
+  const startAdd = () => { setDraft({ ...blankEmployee, department }); setDialog('add') }
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!draft.id.trim() || !draft.name.trim()) return
-    if (dialog === 'add' && !draft.accountUid?.trim()) { setNotice('أنشئ حساب الموظف في Firebase Authentication أولاً، ثم أدخل Firebase UID هنا.'); return }
+    if (!draft.department.trim()) { setNotice('اختر قسماً قبل إضافة الموظف.'); return }
     const result = dialog === 'edit' ? await employeeService.updateEmployee(draft.id, draft) : await employeeService.createEmployee(draft)
     if (result.error) { setNotice(result.error.message); return }
     if (result.data) setEmployees(list => dialog === 'edit' ? list.map(e => e.id === result.data!.id ? result.data! : e) : [...list, result.data!])
-    setDialog(null); setNotice('تم حفظ ملف الموظف وربط دوره في Firebase Firestore.')
+    setDialog(null); setNotice('تم حفظ ملف الموظف في القسم المحدد.')
   }
   const deleteEmployee = async () => {
     if (!deleteTarget) return
@@ -177,16 +186,16 @@ export function EmployeesPage() {
   }
   const editEmployee = (employee: Employee) => { setDraft({ ...employee }); setDialog('edit') }
   return <>
-    <PageHeading eyebrow="دليل الفريق" title="إدارة الموظفين" description="أدر ملفات الموظفين والأقسام وحالة الأجهزة. إضافة الحسابات وربطها متاحان لمالك النظام." actions={isOwner && <Button onClick={startAdd}><Plus size={17} />إضافة موظف</Button>} />
-    <div className="toolbar panel"><div className="search-box"><Search size={17} /><input aria-label="بحث الموظفين" placeholder="ابحث بالاسم أو الرقم أو البريد" value={query} onChange={e => setQuery(e.target.value)} /></div><div className="toolbar-filters"><select aria-label="تصفية حسب القسم" value={department} onChange={e => setDepartment(e.target.value)}><option value="">كل الأقسام</option>{departments.map(d => <option key={d}>{d}</option>)}</select><select aria-label="تصفية حسب الحالة" value={status} onChange={e => setStatus(e.target.value)}><option value="">كل الحالات</option><option value="active">نشط</option><option value="inactive">غير نشط</option></select></div><span className="result-count">{employees.length ? `${filtered.length} نتيجة` : 'لا توجد سجلات'}</span></div>
+    <PageHeading eyebrow="دليل الفريق" title="إدارة الموظفين" description="اعرض موظفي الأقسام وأدر حساباتهم وأجهزتهم وجداول دوامهم." actions={canManageTeam && <Button onClick={startAdd}><Plus size={17} />إضافة موظف</Button>} />
+    <div className="toolbar panel"><div className="search-box"><Search size={17} /><input aria-label="بحث الموظفين" placeholder="ابحث بالاسم أو الرقم أو البريد" value={query} onChange={e => setQuery(e.target.value)} /></div><div className="toolbar-filters"><select aria-label="تصفية حسب القسم" value={department} onChange={e => setDepartment(e.target.value)}><option value="">كل الأقسام</option>{departmentOptions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select><select aria-label="تصفية حسب الحالة" value={status} onChange={e => setStatus(e.target.value)}><option value="">كل الحالات</option><option value="active">نشط</option><option value="inactive">غير نشط</option></select></div><span className="result-count">{employees.length ? `${filtered.length} نتيجة` : 'لا توجد سجلات'}</span></div>
     {notice && <InlineNotice onClose={() => setNotice('')}>{notice}</InlineNotice>}
-    {filtered.length === 0 ? <div className="panel empty-panel"><EmptyState title={employees.length ? 'لا توجد نتائج مطابقة' : 'لا يوجد موظفون مسجلون بعد'} description={employees.length ? 'جرّب تعديل كلمات البحث أو عوامل التصفية.' : isOwner ? 'أضف أول ملف موظف لبدء إدارة الفريق.' : 'سيضيف مالك النظام الموظفين ويربط حساباتهم هنا.'} icon="records" action={!employees.length && isOwner && <Button variant="secondary" onClick={startAdd}><Plus size={16} />إضافة موظف</Button>} /></div> : <div className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>القسم</th><th>حالة الجهاز</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{filtered.map(employee => <tr key={employee.id}><td><button className="employee-cell" onClick={() => navigate(`/admin/employees/${encodeURIComponent(employee.id)}`, { state: { employee } })}><span className="table-avatar">{employee.name.slice(0, 1)}</span><span><strong>{employee.name}</strong><small>{employee.email || '—'}</small></span></button></td><td>{employee.id}</td><td>{employee.department || '—'}</td><td><StatusBadge status={employee.device === 'assigned' ? 'approved' : 'pending'}>{employee.device === 'assigned' ? 'مُعيّن' : employee.device === 'unassigned' ? 'غير مُعيّن' : 'غير متاح'}</StatusBadge></td><td><StatusBadge status={employee.active ? 'approved' : 'rejected'}>{employee.active ? 'نشط' : 'غير نشط'}</StatusBadge></td><td><div className="row-actions"><button className="icon-button" title="عرض التفاصيل" onClick={() => navigate(`/admin/employees/${encodeURIComponent(employee.id)}`, { state: { employee } })}><ArrowUpRight size={16} /></button><button className="icon-button" title="تعديل" onClick={() => editEmployee(employee)}><Pencil size={15} /></button>{employee.device === 'assigned' && <button className="icon-button" title="إعادة تعيين الجهاز" aria-label={`إعادة تعيين جهاز ${employee.name}`} onClick={() => setResetTarget(employee)}><RotateCcw size={15} /></button>}<button className="text-action" onClick={async () => { const result = await employeeService.updateEmployee(employee.id, { active: !employee.active }); if (result.error) setNotice(result.error.message); else if (result.data) setEmployees(list => list.map(e => e.id === result.data!.id ? result.data! : e)) }}>{employee.active ? 'تعطيل' : 'تفعيل'}</button><button className="icon-button" title="حذف ملف الموظف" aria-label={`حذف ملف ${employee.name}`} onClick={() => setDeleteTarget(employee)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div><div className="table-foot">عرض {filtered.length} من {employees.length} موظف</div></div>}
-    {dialog && <Modal title={dialog === 'add' ? 'إضافة موظف' : dialog === 'edit' ? 'تعديل بيانات الموظف' : 'تفاصيل الموظف'} description={dialog === 'add' ? 'أضف الموظف واربطه بحساب Firebase من صلاحيات المالك.' : 'اربط الملف بحساب Firebase Authentication الموجود مسبقاً عبر UID.'} onClose={() => setDialog(null)}>
+    {filtered.length === 0 ? <div className="panel empty-panel"><EmptyState title={employees.length ? 'لا توجد نتائج مطابقة' : 'لا يوجد موظفون مسجلون بعد'} description={employees.length ? 'جرّب تعديل كلمات البحث أو عوامل التصفية.' : canManageTeam ? 'أضف الموظف من داخل قسم نشط.' : 'سيظهر الموظفون هنا بعد إضافتهم إلى الأقسام.'} icon="records" action={!employees.length && canManageTeam && department && <Button variant="secondary" onClick={startAdd}><Plus size={16} />إضافة موظف لهذا القسم</Button>} /></div> : <div className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>القسم</th><th>حالة الجهاز</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{filtered.map(employee => <tr key={employee.id}><td><button className="employee-cell" onClick={() => navigate(`/admin/employees/${encodeURIComponent(employee.id)}`, { state: { employee } })}><span className="table-avatar">{employee.name.slice(0, 1)}</span><span><strong>{employee.name}</strong><small>{employee.email || '—'}</small></span></button></td><td>{employee.id}</td><td>{departmentOptions.find(item => item.id === employee.department)?.name ?? employee.department ?? '—'}</td><td><StatusBadge status={employee.device === 'assigned' ? 'approved' : 'pending'}>{employee.device === 'assigned' ? 'مُعيّن' : employee.device === 'unassigned' ? 'غير مُعيّن' : 'غير متاح'}</StatusBadge></td><td><StatusBadge status={employee.active ? 'approved' : 'rejected'}>{employee.active ? 'نشط' : 'غير نشط'}</StatusBadge></td><td><div className="row-actions"><button className="icon-button" title="عرض التفاصيل" onClick={() => navigate(`/admin/employees/${encodeURIComponent(employee.id)}`, { state: { employee } })}><ArrowUpRight size={16} /></button>{canManageTeam && <button className="icon-button" title="تعديل" onClick={() => editEmployee(employee)}><Pencil size={15} /></button>}{canManageTeam && employee.device === 'assigned' && <button className="icon-button" title="إعادة تعيين الجهاز" aria-label={`إعادة تعيين جهاز ${employee.name}`} onClick={() => setResetTarget(employee)}><RotateCcw size={15} /></button>}{canManageTeam && <button className="text-action" onClick={async () => { const result = await employeeService.updateEmployee(employee.id, { active: !employee.active }); if (result.error) setNotice(result.error.message); else if (result.data) setEmployees(list => list.map(e => e.id === result.data!.id ? result.data! : e)) }}>{employee.active ? 'تعطيل' : 'تفعيل'}</button>}{canManageTeam && <button className="icon-button" title="حذف ملف الموظف" aria-label={`حذف ملف ${employee.name}`} onClick={() => setDeleteTarget(employee)}><Trash2 size={15} /></button>}</div></td></tr>)}</tbody></table></div><div className="table-foot">عرض {filtered.length} من {employees.length} موظف</div></div>}
+    {dialog && <Modal title={dialog === 'add' ? 'إضافة موظف' : dialog === 'edit' ? 'تعديل بيانات الموظف' : 'تفاصيل الموظف'} description={dialog === 'add' ? 'أضف ملف الموظف إلى القسم النشط. يربط الحساب عند أول دخول.' : 'عدّل بيانات الملف الوظيفي.'} onClose={() => setDialog(null)}>
       {dialog === 'details' ? <div className="detail-list"><div><span>الاسم</span><strong>{draft.name}</strong></div><div><span>الرقم الوظيفي</span><strong>{draft.id}</strong></div><div><span>البريد الإلكتروني</span><strong>{draft.email || '—'}</strong></div><div><span>القسم</span><strong>{draft.department || '—'}</strong></div><div><span>الجهاز</span><strong>{draft.device === 'assigned' ? 'مُعيّن' : draft.device === 'unassigned' ? 'غير مُعيّن' : 'غير متاح'}</strong></div><div><span>حالة الحساب</span><strong>{draft.active ? 'نشط' : 'غير نشط'}</strong></div><Button variant="secondary" onClick={() => setDialog(null)}>إغلاق</Button></div> : <form className="modal-form" onSubmit={save}>
-        <FormField label="الاسم الكامل"><input required value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="اسم الموظف" /></FormField><FormField label="الرقم الوظيفي"><input required inputMode="numeric" pattern="[0-9]{5}" maxLength={5} value={draft.id} disabled={dialog === 'edit'} onChange={e => setDraft({ ...draft, id: e.target.value.replace(/\D/g, '').slice(0, 5) })} placeholder="خمسة أرقام" /></FormField><FormField label="البريد الإلكتروني"><input type="email" required value={draft.email} readOnly={dialog === 'edit' && !isOwner} onChange={e => setDraft({ ...draft, email: e.target.value })} placeholder="name@company.com" /></FormField><FormField label="Firebase UID للحساب الموجود"><input required value={draft.accountUid ?? ''} readOnly={dialog === 'edit' && !isOwner} onChange={e => setDraft({ ...draft, accountUid: e.target.value.trim() || undefined })} placeholder="من Firebase Authentication" /></FormField><FormField label="القسم"><input value={draft.department} onChange={e => setDraft({ ...draft, department: e.target.value })} placeholder="اسم القسم" /></FormField><div className="form-callout"><Smartphone size={15} />تُحدّد حالة الجهاز تلقائياً عند أول تسجيل دخول للموظف، ولا يمكن للموظف تغييرها بنفسه.</div><FormField label="حالة الحساب"><select value={draft.active ? 'active' : 'inactive'} onChange={e => setDraft({ ...draft, active: e.target.value === 'active' })}><option value="active">نشط</option><option value="inactive">غير نشط</option></select></FormField><div className="form-callout"><ShieldCheck size={15} />أنشئ حساب البريد وكلمة المرور في Firebase Authentication، ثم يضيف المالك ملف الموظف ويربطه بالبريد ورقم الدخول.</div><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(null)}>إلغاء</Button><Button type="submit">{dialog === 'add' ? 'إضافة الموظف' : 'حفظ التعديلات'}</Button></div>
+        <FormField label="الاسم الكامل"><input required value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="اسم الموظف" /></FormField><FormField label="الرقم الوظيفي"><input required inputMode="numeric" pattern="[0-9]{5}" maxLength={5} value={draft.id} disabled={dialog === 'edit'} onChange={e => setDraft({ ...draft, id: e.target.value.replace(/\D/g, '').slice(0, 5) })} placeholder="خمسة أرقام" /></FormField><FormField label="البريد الإلكتروني"><input type="email" required value={draft.email} readOnly={dialog === 'edit' && !isOwner} onChange={e => setDraft({ ...draft, email: e.target.value })} placeholder="name@company.com" /></FormField><FormField label="القسم"><select required value={draft.department} onChange={e => setDraft({ ...draft, department: e.target.value })}><option value="">اختر القسم</option>{departmentOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></FormField><div className="form-callout"><Smartphone size={15} />يتعرف النظام على الجهاز تلقائياً عند أول تسجيل دخول، ويظل تغيير الجهاز من صلاحيات المدير.</div><FormField label="حالة الحساب"><select value={draft.active ? 'active' : 'inactive'} onChange={e => setDraft({ ...draft, active: e.target.value === 'active' })}><option value="active">نشط</option><option value="inactive">غير نشط</option></select></FormField><div className="form-callout"><ShieldCheck size={15} />أنشئ حساب تسجيل الدخول للموظف باستخدام البريد المسجل. عند أول دخول يطابق النظام البريد ورقم الموظف ويربط الحساب تلقائياً.</div><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(null)}>إلغاء</Button><Button type="submit">{dialog === 'add' ? 'إضافة الموظف' : 'حفظ التعديلات'}</Button></div>
       </form>}
     </Modal>}
-    {deleteTarget && <Modal title="حذف ملف الموظف؟" description={`${deleteTarget.name} · ${deleteTarget.id}`} onClose={() => setDeleteTarget(null)}><p className="confirmation-copy">سيُحذف ملف الموظف ويُلغى دوره في النظام. حساب Firebase Authentication وسجلات الحضور والإجازات السابقة ستبقى كما هي.</p><div className="modal-actions"><Button variant="secondary" onClick={() => setDeleteTarget(null)}>إلغاء</Button><Button variant="danger" onClick={() => void deleteEmployee()}><Trash2 size={15} />حذف الملف</Button></div></Modal>}
+    {deleteTarget && <Modal title="حذف ملف الموظف؟" description={`${deleteTarget.name} · ${deleteTarget.id}`} onClose={() => setDeleteTarget(null)}><p className="confirmation-copy">سيُحذف ملف الموظف ويُلغى دوره في النظام. حساب تسجيل الدخول وسجلات الحضور والإجازات السابقة ستبقى كما هي.</p><div className="modal-actions"><Button variant="secondary" onClick={() => setDeleteTarget(null)}>إلغاء</Button><Button variant="danger" onClick={() => void deleteEmployee()}><Trash2 size={15} />حذف الملف</Button></div></Modal>}
     {resetTarget && <Modal title="إعادة تعيين جهاز الموظف؟" description={`${resetTarget.name} · ${resetTarget.id}`} onClose={() => setResetTarget(null)}><p className="confirmation-copy">سيُسمح للجهاز المستخدم في تسجيل الدخول التالي بأن يصبح الجهاز المسجل لهذا الحساب. لا يغيّر هذا بيانات الحضور.</p><div className="modal-actions"><Button variant="secondary" onClick={() => setResetTarget(null)}>إلغاء</Button><Button onClick={() => void resetDevice()}><RotateCcw size={15} />إعادة تعيين الجهاز</Button></div></Modal>}
   </>
 }
@@ -195,10 +204,48 @@ export function EmployeeDetailsPage() {
   const { employeeId = '' } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
-  const employee = (location.state as { employee?: Employee } | null)?.employee
+  const { session } = useAuthSession()
+  const [employee, setEmployee] = useState<Employee | null>((location.state as { employee?: Employee } | null)?.employee ?? null)
+  const [shifts, setShifts] = useState<WorkShift[]>([])
+  const [weeklyOffDays, setWeeklyOffDays] = useState<number[]>(employee?.weeklyOffDays ?? [])
+  const [monthlyOffDates, setMonthlyOffDates] = useState<string[]>(employee?.monthlyOffDates ?? [])
+  const [monthlyDate, setMonthlyDate] = useState('')
+  const [shiftId, setShiftId] = useState(employee?.shiftId ?? '')
+  const [attendance, setAttendance] = useState<Attendance[]>([])
+  const [notice, setNotice] = useState('')
+  const canManage = session?.role === 'owner' || session?.role === 'manager'
+  useEffect(() => {
+    let active = true
+    Promise.all([employeeService.getEmployee(decodeURIComponent(employeeId)), shiftService.getShifts()]).then(([result, shiftResult]) => {
+      if (!active) return
+      if (result.error) setNotice(result.error.message)
+      else if (result.data) {
+        setEmployee(result.data); setWeeklyOffDays(result.data.weeklyOffDays ?? []); setMonthlyOffDates(result.data.monthlyOffDates ?? []); setShiftId(result.data.shiftId ?? '')
+        const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date())
+        const start = new Date(`${today}T00:00:00Z`); start.setUTCDate(start.getUTCDate() - 29)
+        attendanceService.getAttendance({ employeeId: result.data.id, from: start.toISOString().slice(0, 10), to: today }).then(rows => { if (active) setAttendance(rows.data ?? []) })
+      }
+      if (shiftResult.error) setNotice(shiftResult.error.message); else setShifts(shiftResult.data ?? [])
+    })
+    return () => { active = false }
+  }, [employeeId])
+  const saveSchedule = async () => {
+    if (!employee) return
+    const result = await employeeService.saveSchedule(employee.id, { weeklyOffDays, monthlyOffDates, shiftId })
+    setNotice(result.error?.message ?? 'تم حفظ أيام الراحة والشيفت للموظف.')
+  }
+  const promote = async () => {
+    if (!employee) return
+    const result = await employeeService.promoteToModerator(employee.id)
+    setNotice(result.error?.message ?? 'تمت ترقية الموظف إلى مشرف.')
+  }
+  const toggleWeekly = (day: number) => setWeeklyOffDays(current => current.includes(day) ? current.filter(value => value !== day) : [...current, day].sort())
   return <>
-    <PageHeading eyebrow="ملف الموظف" title={employee?.name ?? 'تفاصيل الموظف'} description={employee ? `الرقم الوظيفي ${employee.id} · ${employee.department || 'القسم غير محدد'}` : `رقم الموظف: ${decodeURIComponent(employeeId)} · حمّل بيانات الملف من الخدمة عند ربطها.`} actions={<Button variant="secondary" onClick={() => navigate('/admin/employees')}><Users size={15} />العودة إلى الموظفين</Button>} />
-    {employee ? <div className="profile-layout"><section className="panel profile-card"><div className="profile-hero"><div className="profile-large-avatar">{employee.name.slice(0,1)}</div><div><div className="eyebrow">بيانات الحساب</div><h2>{employee.name}</h2><p>{employee.email || 'لا يوجد بريد إلكتروني مسجل'}</p></div></div><div className="detail-list profile-details"><div><span>الرقم الوظيفي</span><strong>{employee.id}</strong></div><div><span>القسم</span><strong>{employee.department || '—'}</strong></div><div><span>حالة الحساب</span><StatusBadge status={employee.active ? 'approved' : 'rejected'}>{employee.active ? 'نشط' : 'غير نشط'}</StatusBadge></div><div><span>الجهاز المعيّن</span><StatusBadge status={employee.device === 'assigned' ? 'approved' : 'pending'}>{employee.device === 'assigned' ? 'مُعيّن' : employee.device === 'unassigned' ? 'غير مُعيّن' : 'غير متاح'}</StatusBadge></div></div></section><section className="panel"><div className="panel-heading"><div><h2>ملخص الحضور</h2><p>إحصاءات الموظف للفترة المحددة</p></div><Clock3 size={18} className="muted-icon" /></div><div className="detail-empty"><EmptyState title="لا توجد إحصاءات حضور" description="ستظهر هنا بعد وصول سجلات الحضور." icon="records" /></div></section><section className="panel employee-history-table detail-attendance"><div className="panel-heading"><div><h2>سجل الحضور</h2><p>آخر سجلات الموظف</p></div></div><EmptyState title="لا توجد سجلات حضور" description="لا توجد بيانات مرتبطة بهذا الموظف حتى الآن." icon="records" /></section></div> : <div className="panel empty-panel"><EmptyState title="بيانات الموظف غير متاحة" description="قد تكون الصفحة فُتحت مباشرة أو لم يعد سجل الموظف في حالة الواجهة الحالية." icon="records" action={<Button variant="secondary" onClick={() => navigate('/admin/employees')}>العودة إلى الموظفين</Button>} /></div>}
+    <PageHeading eyebrow="ملف الموظف" title={employee?.name ?? 'تفاصيل الموظف'} description={employee ? `الرقم الوظيفي ${employee.id} · ${employee.department || 'القسم غير محدد'}` : `رقم الموظف: ${decodeURIComponent(employeeId)}`} actions={<Button variant="secondary" onClick={() => navigate('/admin/employees')}><Users size={15} />العودة إلى الموظفين</Button>} />
+    {notice && <InlineNotice>{notice}</InlineNotice>}
+    {employee ? <div className="profile-layout"><section className="panel profile-card"><div className="profile-hero"><div className="profile-large-avatar">{employee.name.slice(0,1)}</div><div><div className="eyebrow">بيانات الموظف</div><h2>{employee.name}</h2><p>{employee.email || 'لا يوجد بريد إلكتروني مسجل'}</p></div></div><div className="detail-list profile-details"><div><span>الرقم الوظيفي</span><strong>{employee.id}</strong></div><div><span>القسم</span><strong>{employee.department || '—'}</strong></div><div><span>حالة الحساب</span><StatusBadge status={employee.active ? 'approved' : 'rejected'}>{employee.active ? 'نشط' : 'غير نشط'}</StatusBadge></div><div><span>الجهاز</span><StatusBadge status={employee.device === 'assigned' ? 'approved' : 'pending'}>{employee.device === 'assigned' ? 'مُعيّن' : employee.device === 'unassigned' ? 'غير مُعيّن' : 'غير متاح'}</StatusBadge></div></div>{canManage && <Button variant="secondary" disabled={!employee.accountUid} onClick={() => void promote()}>ترقية إلى مشرف</Button>}</section>
+      <section className="panel schedule-editor"><div className="panel-heading"><div><h2>أيام العمل والراحة</h2><p>الراحة الأسبوعية وتواريخ الاستثناء لهذا الشهر</p></div><CalendarDays size={18} /></div><div className="weekday-select">{['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'].map((day, index) => <label key={day}><input type="checkbox" checked={weeklyOffDays.includes(index)} disabled={!canManage} onChange={() => toggleWeekly(index)} />{day}</label>)}</div><div className="monthly-off-picker"><FormField label="أضف يوم راحة شهرياً"><input type="date" value={monthlyDate} onChange={event => setMonthlyDate(event.target.value)} disabled={!canManage} /></FormField><Button type="button" variant="secondary" disabled={!monthlyDate || !canManage} onClick={() => { setMonthlyOffDates(items => [...new Set([...items, monthlyDate])].sort()); setMonthlyDate('') }}>إضافة التاريخ</Button></div><div className="off-date-chips">{monthlyOffDates.map(date => <button key={date} disabled={!canManage} onClick={() => setMonthlyOffDates(items => items.filter(item => item !== date))}>{date} ×</button>)}</div><FormField label="الشيفت"><select value={shiftId} disabled={!canManage} onChange={event => setShiftId(event.target.value)}><option value="">بدون شيفت معيّن</option>{shifts.filter(item => item.active).map(item => <option value={item.id} key={item.id}>{item.name === 'morning' ? 'صباحية' : item.name === 'evening' ? 'مسائية' : 'ليلية'}</option>)}</select></FormField>{canManage && <Button onClick={() => void saveSchedule()}>حفظ جدول الموظف</Button>}</section>
+      <section className="panel employee-history-table detail-attendance"><div className="panel-heading"><div><h2>سجل الحضور</h2><p>آخر سجلات الشهر</p></div></div>{attendance.length ? <div className="table-scroll"><table><thead><tr><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الحالة</th><th>نوع اليوم</th></tr></thead><tbody>{attendance.map(row => <tr key={row.id}><td>{row.date}</td><td>{row.checkIn ?? '—'}</td><td>{row.checkOut ?? '—'}</td><td><StatusBadge status={row.status} /></td><td>{row.overtime ? 'عمل إضافي في يوم راحة' : row.arrivalClassification === 'early' ? 'حضور مبكر' : row.arrivalClassification === 'late' ? 'متأخر' : 'يوم عمل'}</td></tr>)}</tbody></table></div> : <EmptyState title="لا توجد سجلات حضور" description="ستظهر سجلات الموظف عند توفرها." icon="records" />}</section></div> : <div className="panel empty-panel"><EmptyState title="بيانات الموظف غير متاحة" description="لم يُعثر على ملف لهذا الرقم الوظيفي." icon="records" action={<Button variant="secondary" onClick={() => navigate('/admin/employees')}>العودة إلى الموظفين</Button>} /></div>}
   </>
 }
 
@@ -208,9 +255,12 @@ export function AccessManagementPage() {
   const [draftUid, setDraftUid] = useState('')
   const [dialog, setDialog] = useState(false)
   const [notice, setNotice] = useState('')
+  const [managerEmail, setManagerEmail] = useState('')
+  const [managerUid, setManagerUid] = useState('')
+  const [managerNotice, setManagerNotice] = useState('')
   const { session } = useAuthSession()
   const authenticatedEmail = session?.email ?? null
-  const canManage = canGrantModeratorAccess(authenticatedEmail)
+  const canManage = canGrantModeratorAccess(authenticatedEmail, session?.role)
   useEffect(() => {
     if (!canManage) return
     let active = true
@@ -222,35 +272,44 @@ export function AccessManagementPage() {
     return () => { active = false }
   }, [canManage])
   const openInvite = () => {
-    if (!canManage) { setNotice('يلزم التحقق من جلسة المالك عبر خدمة المصادقة قبل منح صلاحيات المشرف.'); return }
+    if (!canManage) { setNotice('يلزم حساب مالك أو مدير مخوّل لمنح صلاحيات المشرف.'); return }
     setDraftEmail(''); setDraftUid(''); setDialog(true)
   }
   const grantAccess = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!canGrantModeratorAccess(authenticatedEmail)) { setNotice('رفضت الواجهة الإجراء: جلسة المالك غير متاحة.'); return }
+    if (!canGrantModeratorAccess(authenticatedEmail, session?.role)) { setNotice('رفضت الواجهة الإجراء: يلزم حساب مالك أو مدير مخوّل.'); return }
     const result = await accessService.grantModeratorAccess(draftEmail.trim(), draftUid.trim())
     if (result.error) setNotice(result.error.message)
     else if (result.data) { setModerators(list => [...list, result.data!]); setDialog(false); setNotice('تم تحديث قائمة المشرفين من الخدمة.') }
   }
   const revoke = async (moderator: ModeratorAccess) => {
-    if (!canGrantModeratorAccess(authenticatedEmail)) { setNotice('رفضت الواجهة الإجراء: جلسة المالك غير متاحة.'); return }
+    if (!canGrantModeratorAccess(authenticatedEmail, session?.role)) { setNotice('رفضت الواجهة الإجراء: يلزم حساب مالك أو مدير مخوّل.'); return }
     const result = await accessService.revokeModeratorAccess(moderator.id)
     if (result.error) setNotice(result.error.message)
     else setModerators(list => list.map(item => item.id === moderator.id ? { ...item, status: 'revoked' } : item))
   }
+  const appointManager = async (event: React.FormEvent) => {
+    event.preventDefault()
+    const result = await managerService.grantManagerAccess(managerEmail.trim(), managerUid.trim())
+    setManagerNotice(result.error?.message ?? 'تم منح صلاحية المدير.')
+    if (!result.error) { setManagerEmail(''); setManagerUid('') }
+  }
   return <>
-    <PageHeading eyebrow="وصول المشرفين" title="إدارة صلاحيات المشرفين" description="أدر من يمكنه فتح مساحة المشرف. صلاحية منح الوصول محصورة بمالك النظام." actions={<Button onClick={openInvite}><UserPlus size={16} />منح وصول لمشرف</Button>} />
+    <PageHeading eyebrow="إدارة الأدوار" title="صلاحيات المديرين والمشرفين" description="المالك يعيّن المديرين؛ والمالك أو المدير يضيفان المشرفين." actions={canManage && <Button onClick={openInvite}><UserPlus size={16} />منح وصول لمشرف</Button>} />
     {notice && <InlineNotice onClose={() => setNotice('')}>{notice}</InlineNotice>}
-    <section className="panel owner-card"><div className="owner-icon"><ShieldCheck size={19} /></div><div className="owner-copy"><span>مالك النظام الوحيد</span><strong>{MODERATOR_OWNER_EMAIL}</strong><small>الحساب الوحيد المسموح له بمنح أو سحب صلاحيات المشرفين</small></div><StatusBadge status={canManage ? 'approved' : 'pending'}>{canManage ? 'تم التحقق' : 'يتطلب مصادقة'}</StatusBadge></section>
+    <section className="panel owner-card"><div className="owner-icon"><ShieldCheck size={19} /></div><div className="owner-copy"><span>مالك النظام الوحيد</span><strong>{MODERATOR_OWNER_EMAIL}</strong><small>المالك وحده يعيّن المديرين؛ والمالك أو المدير يعيّنان المشرفين</small></div><StatusBadge status={canManage ? 'approved' : 'pending'}>{canManage ? 'تم التحقق' : 'يتطلب مصادقة'}</StatusBadge></section>
     <div className="access-layout"><section className="panel access-list"><div className="panel-heading"><div><h2>حسابات المشرفين</h2><p>الوصول الذي يمنحه مالك النظام</p></div><span className="count-pill">{moderators.filter(item => item.status === 'active').length} نشط</span></div>{moderators.length === 0 ? <EmptyState title="لا يوجد مشرفون مُضافون" description="ستظهر الحسابات بعد اعتمادها من المالك عبر خدمة الوصول." icon="records" action={<Button variant="secondary" onClick={openInvite}><UserPlus size={15} />إضافة مشرف</Button>} /> : <div className="moderator-list">{moderators.map(moderator => <div className="moderator-row" key={moderator.id}><span className="moderator-avatar"><Users size={16} /></span><div><strong>{moderator.email}</strong><small>{moderator.grantedAt ?? 'تاريخ المنح غير متاح'}</small></div><StatusBadge status={moderator.status === 'active' ? 'approved' : moderator.status === 'revoked' ? 'rejected' : 'pending'}>{moderator.status === 'active' ? 'نشط' : moderator.status === 'revoked' ? 'مُلغى' : 'قيد المراجعة'}</StatusBadge>{moderator.status === 'active' && <button className="text-action" onClick={() => void revoke(moderator)}>سحب الوصول</button>}</div>)}</div>}</section>
       <section className="panel access-policy"><div className="panel-heading"><div><h2>سياسة الوصول</h2><p>صلاحيات منفصلة للمشرف والموظف</p></div><ShieldCheck size={17} className="muted-icon" /></div><div className="policy-step"><span>١</span><div><strong>المالك يمنح صلاحية المشرف</strong><small>يُسمح بذلك فقط عند إثبات البريد أعلاه عبر المصادقة.</small></div></div><div className="policy-step"><span>٢</span><div><strong>المشرف يدير مساحة النظام</strong><small>إدارة الموظفين والحضور والإجازات والتقارير.</small></div></div><div className="policy-step"><span>٣</span><div><strong>الموظف يرى مساحته فقط</strong><small>لا يمكنه تعديل سجل الحضور أو منح صلاحيات.</small></div></div><div className="form-callout"><CircleAlert size={15} />التحقق في الواجهة ليس حماية. يجب على API التحقق من هوية المالك عند كل منح أو سحب.</div></section></div>
-    {dialog && <Modal title="منح وصول لمشرف" description="أدخل بيانات حساب Firebase Authentication الموجود." onClose={() => setDialog(false)}><form className="modal-form" onSubmit={grantAccess}><FormField label="البريد الإلكتروني للمشرف"><input type="email" required value={draftEmail} onChange={e => setDraftEmail(e.target.value)} placeholder="moderator@company.com" /></FormField><FormField label="Firebase UID"><input required value={draftUid} onChange={e => setDraftUid(e.target.value)} placeholder="انسخه من Firebase Authentication" /></FormField><div className="form-callout"><ShieldCheck size={15} />يمنح المالك صلاحية المشرف عبر قواعد Firestore. تحقق من البريد وUID للحساب الموجود.</div><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(false)}>إلغاء</Button><Button type="submit">منح الصلاحية</Button></div></form></Modal>}
+    {session?.role === 'owner' && <section className="panel manager-access-panel"><div className="panel-heading"><div><h2>تعيين مدير</h2><p>إضافة مدير تتطلب البريد ومعرّف حسابه الموجود.</p></div><ShieldCheck size={18} /></div>{managerNotice && <InlineNotice>{managerNotice}</InlineNotice>}<form className="manager-access-form" onSubmit={appointManager}><FormField label="البريد الإلكتروني"><input type="email" required value={managerEmail} onChange={event => setManagerEmail(event.target.value)} /></FormField><FormField label="معرّف الحساب"><input required value={managerUid} onChange={event => setManagerUid(event.target.value)} /></FormField><Button type="submit">تعيين مدير</Button></form></section>}
+    {dialog && <Modal title="منح وصول لمشرف" description="أدخل بيانات حساب تسجيل الدخول الموجود." onClose={() => setDialog(false)}><form className="modal-form" onSubmit={grantAccess}><FormField label="البريد الإلكتروني للمشرف"><input type="email" required value={draftEmail} onChange={e => setDraftEmail(e.target.value)} placeholder="moderator@company.com" /></FormField><FormField label="معرّف الحساب"><input required value={draftUid} onChange={e => setDraftUid(e.target.value)} placeholder="معرّف الحساب من إعدادات المستخدمين" /></FormField><div className="form-callout"><ShieldCheck size={15} />تأكد من مطابقة البريد ومعرّف الحساب قبل منح الصلاحية.</div><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(false)}>إلغاء</Button><Button type="submit">منح الصلاحية</Button></div></form></Modal>}
   </>
 }
 
 type AttendanceDraft = { employeeId: string; employeeName: string; date: string; checkIn: string; checkOut: string; status: AttendanceStatus; gps: 'verified' | 'unverified' | 'unavailable' }
 const blankAttendance: AttendanceDraft = { employeeId: '', employeeName: '', date: '', checkIn: '', checkOut: '', status: 'present', gps: 'unavailable' }
 export function AttendancePage() {
+  const { session } = useAuthSession()
+  const requiresSecondModerator = session?.role === 'moderator'
   const [records, setRecords] = useState<Attendance[]>([])
   const [audit, setAudit] = useState<AuditEntry[]>([])
   const [date, setDate] = useState('')
@@ -292,10 +351,22 @@ export function AttendancePage() {
   const saveDraft = async () => {
     const existing = records.find(r => r.employeeId === draft.employeeId && r.date === draft.date)
     const record: Attendance = { id: existing?.id ?? '', employeeId: draft.employeeId, employeeName: draft.employeeName, date: draft.date, checkIn: draft.checkIn || undefined, checkOut: draft.checkOut || undefined, status: draft.status, gpsVerified: draft.gps === 'verified' ? true : draft.gps === 'unverified' ? false : null }
-    const result = await attendanceService.updateAttendance(record.id, record)
+    if ((record.status === 'present' || record.status === 'late') && (!record.checkIn || !record.checkOut)) {
+      setNotice('يلزم إدخال وقتي الحضور والانصراف حتى يُحتسب اليوم يوماً مكتملاً.')
+      setConfirm(false)
+      return
+    }
+    const result = requiresSecondModerator
+      ? await employeeRequestService.requestAttendanceCorrection({
+        employeeCode: record.employeeId, workDate: record.date,
+        checkInAt: record.checkIn ? new Date(`${record.date}T${record.checkIn}:00`).toISOString() : null,
+        checkOutAt: record.checkOut ? new Date(`${record.date}T${record.checkOut}:00`).toISOString() : null,
+        status: record.status, notes: 'تعديل سجل من صفحة إدارة الحضور',
+      })
+      : await attendanceService.updateAttendance(record.id, record)
     if (result.error) { setNotice(result.error.message); setConfirm(false); return }
-    if (result.data) setRecords(list => existing ? list.map(item => item.id === result.data!.id ? result.data! : item) : [result.data!, ...list])
-    setConfirm(false); setEditor(false); setDraft(blankAttendance); setNotice('تم حفظ تعديل الحضور في Firestore وسُجل التغيير في سجل التدقيق.')
+    if (!requiresSecondModerator && result.data) setRecords(list => existing ? list.map(item => item.id === result.data!.id ? result.data! : item) : [result.data!, ...list])
+    setConfirm(false); setEditor(false); setDraft(blankAttendance); setNotice(requiresSecondModerator ? 'أُرسل تعديل الحضور للمراجعة. موافقتك مسجلة، وينتظر موافقة مشرف آخر.' : 'تم حفظ تعديل الحضور وسُجل التغيير في سجل التدقيق.')
   }
   const editRow = (record: Attendance) => { setDraft({ employeeId: record.employeeId, employeeName: record.employeeName, date: record.date, checkIn: record.checkIn ?? '', checkOut: record.checkOut ?? '', status: record.status, gps: record.gpsVerified === null ? 'unavailable' : record.gpsVerified ? 'verified' : 'unverified' }); setEditor(true) }
   const exportPending = () => records.length ? downloadAttendanceCsv(filtered, date || `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`) : setNotice('لا توجد سجلات حضور لتصديرها.')
@@ -309,99 +380,7 @@ export function AttendancePage() {
     {editor && <Modal title="محرر سجل الحضور" description="أدخل بيانات السجل. سيُطلب تأكيد قبل تحديث العرض المحلي." onClose={() => setEditor(false)}>
       <form className="modal-form" onSubmit={submitDraft}><FormField label="اسم الموظف"><input required value={draft.employeeName} onChange={e => setDraft({ ...draft, employeeName: e.target.value })} placeholder="يُملأ من سجل الموظف" /></FormField><FormField label="الرقم الوظيفي"><input required value={draft.employeeId} onChange={e => setDraft({ ...draft, employeeId: e.target.value })} placeholder="رقم الموظف" /></FormField><FormField label="التاريخ"><input required name="date" type="date" value={draft.date} onChange={e => setDraft({ ...draft, date: e.target.value })} /></FormField><FormField label="وقت الحضور"><input type="time" value={draft.checkIn} onChange={e => setDraft({ ...draft, checkIn: e.target.value })} /></FormField><FormField label="وقت الانصراف"><input type="time" value={draft.checkOut} onChange={e => setDraft({ ...draft, checkOut: e.target.value })} /></FormField><FormField label="الحالة"><select value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value as AttendanceStatus })}>{statusChoices.map(s => <option value={s.id} key={s.id}>{s.label}</option>)}</select></FormField><FormField label="حالة التحقق الجغرافي"><select value={draft.gps} onChange={e => setDraft({ ...draft, gps: e.target.value as AttendanceDraft['gps'] })}><option value="unavailable">غير متاح</option><option value="verified">تم التحقق (واجهة)</option><option value="unverified">لم يتم التحقق</option></select></FormField><div className="form-callout"><ShieldCheck size={16} />مؤشر GPS للعرض فقط، ولا يمثل تحققاً أمنياً فعلياً.</div><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setEditor(false)}>إلغاء</Button><Button type="submit">متابعة</Button></div></form>
     </Modal>}
-    {confirm && <Modal title="تأكيد تعديل السجل" description="راجع التغيير قبل إرساله إلى قاعدة البيانات." onClose={() => setConfirm(false)}><div className="confirm-summary"><span>الموظف</span><strong>{draft.employeeName} · {draft.employeeId}</strong><span>التاريخ والحالة</span><strong>{draft.date || '—'} · {statusChoices.find(s => s.id === draft.status)?.label}</strong></div><div className="form-callout"><CircleAlert size={16} />سيحفظ Firestore التعديل ويسجل القيمة السابقة والجديدة في سجل التدقيق.</div><div className="modal-actions"><Button variant="secondary" onClick={() => setConfirm(false)}>العودة للتعديل</Button><Button onClick={() => void saveDraft()}>تأكيد الحفظ</Button></div></Modal>}
-  </>
-}
-
-function MapCanvas({ latitude, longitude, onSelect }: { latitude: number | null; longitude: number | null; onSelect: (lat: number, lng: number) => void }) {
-  const elementRef = useRef<HTMLDivElement>(null)
-  const mapRef = useRef<L.Map | null>(null)
-  const markerRef = useRef<L.CircleMarker | null>(null)
-  const circleRef = useRef<L.Circle | null>(null)
-  const callbackRef = useRef(onSelect)
-  callbackRef.current = onSelect
-  const hasSelection = latitude !== null && longitude !== null && Number.isFinite(latitude) && Number.isFinite(longitude)
-  useEffect(() => {
-    if (!elementRef.current) return
-    const initialCenter: L.LatLngExpression = hasSelection ? [latitude!, longitude!] : [26.8206, 30.8025]
-    const map = L.map(elementRef.current, { zoomControl: false }).setView(initialCenter, hasSelection ? 15 : 6)
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map)
-    L.control.zoom({ position: 'bottomleft' }).addTo(map)
-    if (hasSelection) {
-      markerRef.current = L.circleMarker(initialCenter, { radius: 6, color: '#090909', weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(map)
-      circleRef.current = L.circle(initialCenter, { radius: 600, color: '#090909', weight: 1.5, fillColor: '#111', fillOpacity: 0.11 }).addTo(map)
-    }
-    map.on('click', (event: L.LeafletMouseEvent) => callbackRef.current(event.latlng.lat, event.latlng.lng))
-    mapRef.current = map
-    const resizeFrame = window.requestAnimationFrame(() => map.invalidateSize())
-    return () => { window.cancelAnimationFrame(resizeFrame); map.off(); map.remove(); mapRef.current = null; markerRef.current = null; circleRef.current = null }
-  }, [])
-  useEffect(() => {
-    if (!hasSelection) {
-      if (markerRef.current) { markerRef.current.remove(); markerRef.current = null }
-      if (circleRef.current) { circleRef.current.remove(); circleRef.current = null }
-      return
-    }
-    const center = L.latLng(latitude, longitude)
-    if (markerRef.current) markerRef.current.setLatLng(center)
-    else markerRef.current = L.circleMarker(center, { radius: 6, color: '#090909', weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(mapRef.current!)
-    if (circleRef.current) circleRef.current.setLatLng(center)
-    else circleRef.current = L.circle(center, { radius: 600, color: '#090909', weight: 1.5, fillColor: '#111', fillOpacity: 0.11 }).addTo(mapRef.current!)
-    circleRef.current?.setRadius(600)
-    mapRef.current?.setView(center, Math.max(mapRef.current.getZoom(), 15))
-  }, [latitude, longitude, hasSelection])
-  return <div className="leaflet-map" ref={elementRef} aria-label="خريطة اختيار موقع العمل" />
-}
-
-export function LocationPage() {
-  const [name, setName] = useState('')
-  const [latitude, setLatitude] = useState('')
-  const [longitude, setLongitude] = useState('')
-  const [notice, setNotice] = useState('')
-  useEffect(() => {
-    let active = true
-    locationService.getWorkLocation().then(result => {
-      if (!active) return
-      if (result.error) setNotice(result.error.message)
-      else if (result.data) {
-        setName(result.data.name)
-        setLatitude(String(result.data.latitude))
-        setLongitude(String(result.data.longitude))
-      }
-    })
-    return () => { active = false }
-  }, [])
-  const lat = Number(latitude), lng = Number(longitude)
-  const valid = latitude !== '' && longitude !== '' && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
-  const save = async () => {
-    if (!valid || !name.trim()) return
-    const result = await locationService.updateWorkLocation({ name: name.trim(), latitude: lat, longitude: lng, radiusMeters: 600, geofenceStatus: 'configured' })
-    setNotice(result.error?.message ?? 'تم حفظ موقع العمل في Firebase بنصف قطر ٦٠٠ متر.')
-  }
-  const useMyLocation = () => {
-    if (!navigator.geolocation) { setNotice('المتصفح لا يدعم تحديد الموقع. انقر على الخريطة لاختيار النقطة يدوياً.'); return }
-    navigator.geolocation.getCurrentPosition(position => {
-      setLatitude(position.coords.latitude.toFixed(6))
-      setLongitude(position.coords.longitude.toFixed(6))
-      setNotice('تم تحديد موقع جهازك للمعاينة. احفظ الموقع لاعتماده لمكان العمل.')
-    }, () => setNotice('تعذر الوصول إلى الموقع. اسمح للمتصفح باستخدام الموقع أو اختر النقطة بالنقر على الخريطة.'), { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 })
-  }
-  return <>
-    <PageHeading eyebrow="إعدادات الموقع" title="الموقع والنطاق الجغرافي" description="حدد موقع المنشأة واعرض النطاق المسموح به لتسجيل الحضور." actions={<Button onClick={save} disabled={!valid || !name.trim()}><Check size={16} />حفظ إعداد الموقع</Button>} />
-    {notice && <InlineNotice onClose={() => setNotice('')}>{notice}</InlineNotice>}
-    <div className="location-layout">
-      <section className="panel map-panel"><div className="panel-heading"><div><h2>تحديد الموقع على الخريطة</h2><p>انقر في الخريطة لاختيار المركز، أو أدخل الإحداثيات يدوياً.</p></div><div className="map-header-tools"><Button variant="secondary" onClick={useMyLocation}><MapPin size={14} />استخدم موقعي</Button><span className="map-provider-tag"><MapPin size={14} /> OpenStreetMap</span></div></div>
-        <div className="map-wrap"><MapCanvas latitude={valid ? lat : null} longitude={valid ? lng : null} onSelect={(a, b) => { setLatitude(a.toFixed(6)); setLongitude(b.toFixed(6)) }} />{valid && <div className="map-radius-tag"><span className="radius-ring" />دائرة النطاق · ٦٠٠ م</div>}</div>
-        <div className="map-caption"><span>{valid ? 'انقر مجدداً لنقل المركز. الدائرة ثابتة على ٦٠٠ م.' : 'تبدأ الخريطة بعرض مصر فقط؛ لم يُحفظ موقع بعد. انقر لتحديد المركز.'}</span><span>الخريطة لعرض الموقع فقط</span></div>
-      </section>
-      <div className="location-side">
-        <section className="panel location-form-panel"><div className="panel-heading"><div><h2>بيانات موقع العمل</h2><p>الموقع المحدد الذي تعتمد عليه تجربة الحضور.</p></div><div className={`geofence-indicator ${valid ? 'configured' : ''}`}><span />{valid ? 'مُعدّ' : 'غير مُعدّ'}</div></div>
-          <div className="location-form"><FormField label="اسم الموقع"><input value={name} onChange={e => setName(e.target.value)} placeholder="مثال: المقر الرئيسي" /></FormField><div className="coordinate-grid"><FormField label="خط العرض"><input inputMode="decimal" value={latitude} onChange={e => setLatitude(e.target.value)} placeholder="—" /></FormField><FormField label="خط الطول"><input inputMode="decimal" value={longitude} onChange={e => setLongitude(e.target.value)} placeholder="—" /></FormField></div><FormField label="نصف قطر الحضور" hint="النطاق ثابت على ٦٠٠ متر حسب سياسة النظام."><div className="radius-input"><input value="600" readOnly aria-readonly="true" /><span>متر</span><ShieldCheck size={15} /></div></FormField><div className="area-info"><div><span>المساحة التقريبية</span><strong>١٬١٣٠٬٩٧٣ م²</strong></div><div className="area-symbol"><div /></div></div></div>
-        </section>
-        <section className="panel geofence-panel"><div className="geofence-title"><div className="geofence-icon"><ShieldCheck size={18} /></div><div><h2>حالة النطاق الجغرافي</h2><p>{valid ? 'تم تحديد المركز. فحص GPS عبر المتصفح لا يثبت الموقع بأمان.' : 'أدخل بيانات الموقع لتجهيز معاينة النطاق.'}</p></div></div><div className="geofence-meta"><div><span>المركز</span><strong>{valid ? `${lat.toFixed(6)}، ${lng.toFixed(6)}` : 'غير محدد'}</strong></div><div><span>نصف القطر</span><strong>٦٠٠ م</strong></div></div><div className="form-callout"><CircleAlert size={15} />تحقق GPS من الواجهة لا يوفر حماية فعلية. للتحقق الأمني الحقيقي يلزم خادم موثوق؛ GPS المتصفح معاينة عملية فقط.</div></section>
-      </div>
-    </div>
-    <section className="panel location-preview"><div className="panel-heading"><div><h2>معاينة زر تسجيل الحضور</h2><p>هذه الحالات تصف استجابة الواجهة فقط؛ لا يتم تسجيل حضور فعلي.</p></div></div><div className="attendance-states"><div className="attendance-state state-enabled"><span className="state-index">١</span><div><strong>داخل النطاق المسموح</strong><small>يصبح الزر مفعلاً بعد أن يجد المتصفح أن الموقع داخل النطاق.</small></div><button className="checkin-demo enabled" onClick={() => setNotice('معاينة الحالة داخل النطاق فقط؛ لم يتم تسجيل حضور.')}>تسجيل الحضور</button></div><div className="attendance-state state-disabled"><span className="state-index">٢</span><div><strong>خارج النطاق</strong><small>يبقى الزر معطلاً وتظهر رسالة الموقع.</small></div><button className="checkin-demo" disabled>خارج النطاق</button></div><div className="attendance-state state-error"><span className="state-index">٣</span><div><strong>إذن الموقع غير متاح</strong><small>تظهر تعليمات تفعيل إذن الموقع.</small></div><button className="checkin-demo error" disabled><MapPin size={14} />الموقع غير متاح</button></div></div></section>
+    {confirm && <Modal title={requiresSecondModerator ? 'إرسال تعديل للمراجعة' : 'تأكيد تعديل السجل'} description="راجع التغيير قبل إرساله." onClose={() => setConfirm(false)}><div className="confirm-summary"><span>الموظف</span><strong>{draft.employeeName} · {draft.employeeId}</strong><span>التاريخ والحالة</span><strong>{draft.date || '—'} · {statusChoices.find(s => s.id === draft.status)?.label}</strong></div><div className="form-callout"><CircleAlert size={16} />{requiresSecondModerator ? 'تُسجل موافقتك الأولى الآن؛ لن يتغير سجل الحضور حتى يوافق مشرف آخر.' : 'سيُحفظ التعديل وتُسجّل القيمة السابقة والجديدة في سجل التدقيق.'}</div><div className="modal-actions"><Button variant="secondary" onClick={() => setConfirm(false)}>العودة للتعديل</Button><Button onClick={() => void saveDraft()}>{requiresSecondModerator ? 'إرسال الطلب' : 'تأكيد الحفظ'}</Button></div></Modal>}
   </>
 }
 
@@ -437,13 +416,16 @@ export function VacationsPage() {
       : await vacationService.createVacation({ ...draft, totalDays: vacationDays(draft.startDate, draft.endDate) })
     if (result.error) { setNotice(result.error.message); return }
     if (result.data) setItems(list => editingId ? list.map(item => item.id === result.data!.id ? result.data! : item) : [result.data!, ...list])
-    setDraft(blankVacation); setDialog(false); setNotice('تم حفظ طلب الإجازة في Firestore.')
+    setDraft(blankVacation); setDialog(false); setNotice('تم حفظ طلب الإجازة.')
   }
   const decide = async (item: Vacation, approved: boolean) => {
     const result = approved ? await vacationService.approveVacation(item.id) : await vacationService.rejectVacation(item.id)
     if (result.error) { setNotice(result.error.message); setConfirm(null); return }
     if (result.data) setItems(list => list.map(v => v.id === item.id ? result.data! : v))
-    setConfirm(null); setNotice(`تم تحديث حالة الطلب في Firestore إلى ${approved ? 'معتمد' : 'مرفوض'}.`)
+    setConfirm(null)
+    setNotice(approved && result.data?.status === 'pending'
+      ? `تم تسجيل موافقة واحدة. يلزم مشرف ثانٍ لاعتماد الإجازة (${result.data.approvals?.length ?? 1}/٢).`
+      : `تم ${approved ? 'اعتماد' : 'رفض'} طلب الإجازة.`)
   }
   const deleteRequest = async () => {
     if (!deleteTarget) return
@@ -459,10 +441,10 @@ export function VacationsPage() {
     <div className="toolbar panel"><div className="filter-title"><Filter size={16} /><strong>تصفية الطلبات</strong></div><div className="toolbar-filters"><select aria-label="حالة الموافقة" value={filter} onChange={e => setFilter(e.target.value)}><option value="">كل الحالات</option><option value="pending">قيد المراجعة</option><option value="approved">معتمدة</option><option value="rejected">مرفوضة</option></select></div><div className="toolbar-spacer" /></div>
     {notice && <InlineNotice onClose={() => setNotice('')}>{notice}</InlineNotice>}
     {filtered.length === 0 ? <div className="panel empty-panel"><EmptyState title="لا توجد طلبات إجازة" description="طلبات الإجازة ستظهر هنا بعد إدخالها من مسؤول أو وصولها من الموظفين." icon="records" action={<Button variant="secondary" onClick={openNew}><Plus size={16} />إضافة طلب</Button>} /></div> : <div className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>الموظف</th><th>نوع الإجازة</th><th>من</th><th>إلى</th><th>إجمالي الأيام</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id}><td><strong>{item.employeeName}</strong><small className="table-subline">{item.employeeId}</small></td><td>{item.type}</td><td>{item.startDate}</td><td>{item.endDate}</td><td>{item.totalDays}</td><td><StatusBadge status={item.status} /></td><td><div className="row-actions"><button className="icon-button" title="تعديل الطلب" onClick={() => openEdit(item)}><Pencil size={15} /></button>{item.status === 'pending' && <button className="text-action" onClick={() => setConfirm(item)}>مراجعة</button>}<button className="icon-button" title="حذف الطلب" aria-label={`حذف طلب ${item.employeeName}`} onClick={() => setDeleteTarget(item)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div></div>}
-    <section className="panel history-panel"><div className="panel-heading"><div><h2>سجل الإجازات</h2><p>طلبات معتمدة ومرفوضة محفوظة في Firestore</p></div><CalendarRange size={18} className="muted-icon" /></div>{items.some(i => i.status !== 'pending') ? <div className="history-strip">{items.filter(i => i.status !== 'pending').map(i => <div key={i.id}><StatusBadge status={i.status} /><strong>{i.employeeName}</strong><span>{i.type} · {i.startDate} — {i.endDate}</span></div>)}</div> : <EmptyState title="لا يوجد سجل سابق" description="ستظهر القرارات السابقة هنا بعد مراجعة الطلبات." icon="records" />}</section>
+    <section className="panel history-panel"><div className="panel-heading"><div><h2>سجل الإجازات</h2><p>الطلبات المعتمدة والمرفوضة</p></div><CalendarRange size={18} className="muted-icon" /></div>{items.some(i => i.status !== 'pending') ? <div className="history-strip">{items.filter(i => i.status !== 'pending').map(i => <div key={i.id}><StatusBadge status={i.status} /><strong>{i.employeeName}</strong><span>{i.type} · {i.startDate} — {i.endDate}</span></div>)}</div> : <EmptyState title="لا يوجد سجل سابق" description="ستظهر القرارات السابقة هنا بعد مراجعة الطلبات." icon="records" />}</section>
     {dialog && <Modal title={editingId ? 'تعديل طلب الإجازة' : 'إنشاء طلب إجازة'} description="أدخل التفاصيل كما وردت من الموظف." onClose={() => setDialog(false)}><form className="modal-form" onSubmit={submit}><FormField label="اسم الموظف"><input required value={draft.employeeName} onChange={e => setDraft({ ...draft, employeeName: e.target.value })} /></FormField><FormField label="الرقم الوظيفي"><input required value={draft.employeeId} onChange={e => setDraft({ ...draft, employeeId: e.target.value })} /></FormField><FormField label="نوع الإجازة"><input required value={draft.type} onChange={e => setDraft({ ...draft, type: e.target.value })} placeholder="سنوية، مرضية، ..." /></FormField><FormField label="تاريخ البداية"><input required type="date" value={draft.startDate} onChange={e => setDraft({ ...draft, startDate: e.target.value })} /></FormField><FormField label="تاريخ النهاية"><input required type="date" min={draft.startDate} value={draft.endDate} onChange={e => setDraft({ ...draft, endDate: e.target.value })} /></FormField><FormField label="ملاحظات"><textarea rows={2} value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></FormField><div className="form-callout"><CalendarDays size={15} />إجمالي الأيام التقويمي: {vacationDays(draft.startDate, draft.endDate) || '—'}</div><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(false)}>إلغاء</Button><Button type="submit">{editingId ? 'حفظ التعديلات' : 'إضافة الطلب'}</Button></div></form></Modal>}
-    {confirm && <Modal title="مراجعة طلب الإجازة" description={`${confirm.employeeName} · ${confirm.type} · ${confirm.totalDays} يوم`} onClose={() => setConfirm(null)}><p className="confirmation-copy">سيُحفظ القرار في Firestore ويُضاف إلى سجل التدقيق.</p><div className="modal-actions"><Button variant="secondary" onClick={() => void decide(confirm, false)}>رفض الطلب</Button><Button onClick={() => void decide(confirm, true)}><Check size={15} />اعتماد الطلب</Button></div></Modal>}
-    {deleteTarget && <Modal title="حذف طلب الإجازة؟" description={`${deleteTarget.employeeName} · ${deleteTarget.type} · ${deleteTarget.startDate} — ${deleteTarget.endDate}`} onClose={() => setDeleteTarget(null)}><p className="confirmation-copy">سيُحذف الطلب من Firestore ويُسجل الحذف في سجل التدقيق.</p><div className="modal-actions"><Button variant="secondary" onClick={() => setDeleteTarget(null)}>إلغاء</Button><Button variant="danger" onClick={() => void deleteRequest()}><Trash2 size={15} />حذف الطلب</Button></div></Modal>}
+    {confirm && <Modal title="مراجعة طلب الإجازة" description={`${confirm.employeeName} · ${confirm.type} · ${confirm.totalDays} يوم`} onClose={() => setConfirm(null)}><p className="confirmation-copy">سيُحفظ القرار ويُضاف إلى سجل التدقيق.</p><div className="modal-actions"><Button variant="secondary" onClick={() => void decide(confirm, false)}>رفض الطلب</Button><Button onClick={() => void decide(confirm, true)}><Check size={15} />اعتماد الطلب</Button></div></Modal>}
+    {deleteTarget && <Modal title="حذف طلب الإجازة؟" description={`${deleteTarget.employeeName} · ${deleteTarget.type} · ${deleteTarget.startDate} — ${deleteTarget.endDate}`} onClose={() => setDeleteTarget(null)}><p className="confirmation-copy">سيُحذف الطلب ويُسجل الحذف في سجل التدقيق.</p><div className="modal-actions"><Button variant="secondary" onClick={() => setDeleteTarget(null)}>إلغاء</Button><Button variant="danger" onClick={() => void deleteRequest()}><Trash2 size={15} />حذف الطلب</Button></div></Modal>}
   </>
 }
 
@@ -507,26 +489,26 @@ export function HolidaysPage() {
     const result = editingId ? await holidayService.updateHoliday(editingId, draft) : await holidayService.createHoliday(draft)
     if (result.error) { setNotice(result.error.message); return }
     if (result.data) setItems(list => editingId ? list.map(item => item.id === result.data!.id ? result.data! : item) : [...list, result.data!])
-    setDialog(false); setNotice('تم حفظ العطلة في Firebase.')
+    setDialog(false); setNotice('تم حفظ العطلة.')
   }
   const toggleConfirmed = async (item: OfficialHoliday) => {
     const result = await holidayService.updateHoliday(item.id, { confirmed: !item.confirmed })
     if (result.error) { setNotice(result.error.message); return }
     if (result.data) setItems(list => list.map(h => h.id === item.id ? result.data! : h))
-    setNotice(item.confirmed ? 'أُعيدت العطلة إلى حالة غير مؤكدة.' : 'تم تأكيد العطلة وحفظ التغيير في Firebase.')
+    setNotice(item.confirmed ? 'أُعيدت العطلة إلى حالة غير مؤكدة.' : 'تم تأكيد العطلة وحفظ التغيير.')
   }
   const deleteHoliday = async () => {
     if (!deleteTarget) return
     const result = await holidayService.deleteHoliday(deleteTarget.id)
     if (result.error) { setNotice(result.error.message); setDeleteTarget(null); return }
-    setItems(list => list.filter(item => item.id !== deleteTarget.id)); setDeleteTarget(null); setNotice('تم حذف العطلة من Firebase.')
+    setItems(list => list.filter(item => item.id !== deleteTarget.id)); setDeleteTarget(null); setNotice('تم حذف العطلة.')
   }
   const saveWeeklyDays = async () => {
     setWeeklySaving(true)
     const result = await weeklyHolidayService.saveWeekdays(weeklyDays)
     setWeeklySaving(false)
     if (result.error) { setNotice(result.error.message); return }
-    setNotice('تم حفظ أيام العطلة الأسبوعية في Firestore.')
+    setNotice('تم حفظ أيام العطلة الأسبوعية.')
   }
   return <>
     <PageHeading eyebrow="مصر · تواريخ حسب المصادر" title="العطلات الرسمية" description="أدر العطلات المُعلنة والمناسبات، مع مصدر الإعلان وحالة التأكيد." actions={<Button onClick={openNew}><Plus size={16} />إضافة عطلة</Button>} />
@@ -536,7 +518,7 @@ export function HolidaysPage() {
     <section className="panel holiday-rules"><div className="panel-heading"><div><h2>أيام العطلة الأسبوعية</h2><p>اختر الأيام التي لا تدخل في احتساب الغياب. لا توجد أيام محددة افتراضياً.</p></div><CalendarDays size={17} className="muted-icon" /></div><div className="weekday-selector">{['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'].map((day, weekday) => <label key={day}><input type="checkbox" checked={weeklyDays.includes(weekday)} onChange={event => setWeeklyDays(days => event.target.checked ? [...days, weekday].sort() : days.filter(value => value !== weekday))} /><span>{day}</span></label>)}</div><div className="weekday-actions"><span>{weeklyDays.length ? `تم تحديد ${weeklyDays.length} أيام` : 'لم يتم تحديد أيام راحة أسبوعية'}</span><Button variant="secondary" disabled={weeklySaving} onClick={() => void saveWeeklyDays()}>{weeklySaving ? 'جارٍ الحفظ' : 'حفظ الأيام'}</Button></div></section>
     <section className="panel holiday-rules"><div className="panel-heading"><div><h2>قواعد احتساب الغياب</h2><p>تُطبق هذه الاستثناءات عند احتساب أيام العمل المؤهلة.</p></div><CalendarDays size={17} className="muted-icon" /></div><div className="rule-grid"><div><span className="rule-symbol">١</span><strong>العطلات الرسمية</strong><small>لا تُحتسب كغياب</small></div><div><span className="rule-symbol">٢</span><strong>العطلات الأسبوعية</strong><small>لا تُحتسب كغياب</small></div><div><span className="rule-symbol">٣</span><strong>الإجازة المعتمدة</strong><small>لا تُحتسب كغياب</small></div><div><span className="rule-symbol">٤</span><strong>أيام العمل المؤهلة</strong><small>فقط تدخل في النسبة</small></div></div></section>
     {dialog && <Modal title={editingId ? 'تعديل العطلة' : 'إضافة عطلة'} description="أدخل التفاصيل كما وردت في الإعلان الرسمي أو قرار الإدارة." onClose={() => setDialog(false)}><form className="modal-form" onSubmit={save}><FormField label="اسم العطلة"><input required value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></FormField><FormField label="التاريخ"><input type="date" required value={draft.date} onChange={e => setDraft({ ...draft, date: e.target.value })} /></FormField><FormField label="فئة العطلة"><select value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value as OfficialHoliday['category'] })}>{Object.entries(holidayLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></FormField><FormField label="مصدر الإعلان الرسمي"><input value={draft.announcementSource} onChange={e => setDraft({ ...draft, announcementSource: e.target.value })} placeholder="اسم الجهة المُعلنة" /></FormField><FormField label="رابط المصدر"><input type="url" value={draft.sourceUrl ?? ''} onChange={e => setDraft({ ...draft, sourceUrl: e.target.value })} placeholder="https://…" /></FormField><label className="check-row"><input type="checkbox" checked={draft.confirmed} onChange={e => setDraft({ ...draft, confirmed: e.target.checked })} /><span>تم التأكيد رسمياً</span></label><FormField label="ملاحظات"><textarea rows={3} value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></FormField><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(false)}>إلغاء</Button><Button type="submit">{editingId ? 'حفظ التعديل' : 'إضافة العطلة'}</Button></div></form></Modal>}
-    {deleteTarget && <Modal title="حذف العطلة؟" description={deleteTarget.name} onClose={() => setDeleteTarget(null)}><p className="confirmation-copy">سيُحذف هذا السجل من Firebase بعد التأكيد.</p><div className="modal-actions"><Button variant="secondary" onClick={() => setDeleteTarget(null)}>إلغاء</Button><Button variant="danger" onClick={() => void deleteHoliday()}><Trash2 size={15} />حذف</Button></div></Modal>}
+    {deleteTarget && <Modal title="حذف العطلة؟" description={deleteTarget.name} onClose={() => setDeleteTarget(null)}><p className="confirmation-copy">سيُحذف هذا السجل بعد التأكيد.</p><div className="modal-actions"><Button variant="secondary" onClick={() => setDeleteTarget(null)}>إلغاء</Button><Button variant="danger" onClick={() => void deleteHoliday()}><Trash2 size={15} />حذف</Button></div></Modal>}
   </>
 }
 
@@ -679,8 +661,8 @@ export function ReportsPage() {
     <section className="panel monthly-report-panel monthly-printable"><div className="panel-heading"><div><div className="eyebrow">مساحة المشرف · تقرير دوري</div><h2>تقرير الحضور الشهري</h2><p>يُتاح للمشرفين المخولين بعد إغلاق الشهر.</p></div><span className="schedule-badge"><CalendarDays size={14} />إنشاء وتنزيل عند الطلب</span></div><div className="monthly-report-controls"><FormField label="الشهر"><input type="month" value={monthlyMonth} onChange={e => { setMonthlyMonth(e.target.value); setMonthlyLoaded(false); setMonthlyRows([]) }} /></FormField><div className="monthly-recipient"><ShieldCheck size={17} /><div><strong>المستلمون</strong><span>حسابات المالك والمشرفين المصرح بها</span></div></div><div className="monthly-report-actions"><Button variant="secondary" disabled={monthlyLoading || !canDownloadMonthly} onClick={() => void loadMonthlyReport()}>{monthlyLoading ? 'جارٍ التحميل…' : 'تحميل بيانات الشهر'}</Button><Button variant="secondary" disabled={!canDownloadMonthly || !monthlyLoaded || monthlyRows.length === 0} onClick={() => downloadAttendanceCsv(monthlyRows, monthlyMonth)}><FileSpreadsheet size={15} />تنزيل CSV لExcel</Button><Button variant="secondary" disabled={!canDownloadMonthly || !monthlyLoaded || monthlyRows.length === 0} onClick={() => window.print()}><FileText size={15} />حفظ PDF</Button></div></div>{monthlyLoaded && monthlyRows.length > 0 ? <div className="table-panel monthly-report-table"><div className="table-scroll"><table><thead><tr><th>الموظف</th><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الحالة</th></tr></thead><tbody>{monthlyRows.map(row => <tr key={row.id}><td><strong>{row.employeeName}</strong><small className="table-subline">{row.employeeId}</small></td><td>{row.date}</td><td>{row.checkIn ?? '—'}</td><td>{row.checkOut ?? '—'}</td><td><StatusBadge status={row.status} /></td></tr>)}</tbody></table></div></div> : <EmptyState title={monthlyLoaded ? 'لا توجد سجلات لهذا الشهر' : 'حمّل بيانات شهر لعرض التقرير'} description="تستطيع تنزيل بيانات الشهر بصيغة CSV المتوافقة مع Excel أو حفظها PDF بعد تحميل السجلات." icon="records" />}<div className="monthly-automation-note"><CircleAlert size={15} /><span>الخطة المجانية لا تشغّل مهاماً مجدولة في الخلفية؛ ينشئ المالك أو المشرف التقرير من هنا عند الحاجة، ثم ينزله CSV أو يحفظه PDF.</span></div></section>
     <section className="panel report-filter"><div className="panel-heading"><div><h2>إعداد التقرير</h2><p>حدد نطاق البيانات التي تريد عرضها.</p></div><Filter size={17} className="muted-icon" /></div><div className="report-fields"><FormField label="نوع التقرير"><select value={reportType} onChange={e => setReportType(e.target.value)}><option value="monthly">تقرير الحضور الشهري</option><option value="summaries">ملخصات الموظفين</option><option value="absences">تقرير الغياب</option><option value="vacations">تقرير الإجازات</option><option value="late">تقرير التأخيرات</option></select></FormField><FormField label="من تاريخ"><input type="date" value={from} onChange={e => setFrom(e.target.value)} /></FormField><FormField label="إلى تاريخ"><input type="date" value={to} onChange={e => setTo(e.target.value)} /></FormField><FormField label="الرقم الوظيفي (اختياري)"><input value={employee} onChange={e => setEmployee(e.target.value)} placeholder="كل الموظفين" /></FormField><Button disabled={reportLoading || !canDownloadMonthly} onClick={() => void loadReportResults()}>{reportLoading ? 'جارٍ تحميل البيانات…' : <><Search size={15} />عرض النتائج</>}</Button></div></section>
     <div className="report-summary-grid"><MetricCard label="أيام الحضور المكتملة" value={reportLoaded ? String(reportStats?.presentDays ?? completedAttendanceDays) : '—'} detail={reportLoaded ? 'تتطلب تسجيل الحضور والانصراف' : undefined} icon={Check} empty={!reportLoaded} /><MetricCard label="أيام الغياب المؤهلة" value={reportLoaded && reportStats ? String(reportStats.absentDays) : '—'} detail={reportLoaded ? reportStats ? 'بعد استبعاد العطلات والإجازات' : 'اضبط أيام العطلة لحسابها' : undefined} icon={Activity} empty={!reportLoaded || !reportStats} /><MetricCard label="طلبات الإجازة" value={reportLoaded ? String(filteredVacations.length) : '—'} detail={reportLoaded ? 'طلبات ضمن الفترة المحددة' : undefined} icon={CalendarDays} empty={!reportLoaded} /><MetricCard label="نسبة الحضور" value={reportLoaded && reportStats ? `${reportStats.attendancePercentage}%` : '—'} detail={reportLoaded ? reportStats ? 'من أيام العمل المؤهلة' : 'يلزم ضبط قواعد العطلة' : undefined} icon={ArrowUpRight} empty={!reportLoaded || !reportStats} /></div>
-    <div className="panel report-result"><div className="panel-heading"><div><h2>{reportNames[reportType]}</h2><p>{from || 'بداية الفترة'} — {to || 'نهاية الفترة'}{employee ? ` · الموظف ${employee}` : ' · جميع الموظفين'}</p></div><button className="icon-button" title="تنزيل التقرير" disabled={!reportLoaded || reportLoading} onClick={() => exportReport('الملف')}><ArrowDownToLine size={17} /></button></div>{!reportLoaded ? <EmptyState title="حدّد الفلاتر واعرض التقرير" description="تُحمّل البيانات الحقيقية من Cloud Firestore. لا تُنشأ سجلات تجريبية." icon="records" /> : reportType === 'vacations' ? filteredVacations.length ? <div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>نوع الإجازة</th><th>من</th><th>إلى</th><th>الأيام</th><th>الحالة</th></tr></thead><tbody>{filteredVacations.map(item => <tr key={item.id}><td>{item.employeeName}</td><td>{item.employeeId}</td><td>{item.type}</td><td>{item.startDate}</td><td>{item.endDate}</td><td>{item.totalDays}</td><td><StatusBadge status={item.status} /></td></tr>)}</tbody></table></div> : <EmptyState title="لا توجد طلبات إجازة" description="لا توجد طلبات ضمن الفترة والفلاتر المحددة." icon="records" /> : reportType === 'summaries' ? groupedEmployeeRows.length ? <div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>السجلات</th><th>أيام مكتملة</th><th>الغياب</th><th>التأخير</th></tr></thead><tbody>{groupedEmployeeRows.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.id}</td><td>{item.records}</td><td>{item.completed}</td><td>{item.absences}</td><td>{item.late}</td></tr>)}</tbody></table></div> : <EmptyState title="لا توجد ملخصات" description="لا توجد سجلات موظفين ضمن الفترة المحددة." icon="records" /> : reportRangeRows.length ? <div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الحالة</th></tr></thead><tbody>{reportRangeRows.map(row => <tr key={row.id}><td>{row.employeeName}</td><td>{row.employeeId}</td><td>{row.date}</td><td>{row.checkIn ?? '—'}</td><td>{row.checkOut ?? '—'}</td><td><StatusBadge status={row.status} /></td></tr>)}</tbody></table></div> : <EmptyState title="لا توجد سجلات مطابقة" description="لا توجد سجلات ضمن الفترة والفلاتر المحددة." icon="records" />}</div>
-    <div className="report-note"><ShieldCheck size={15} /><span>البيانات من Firebase Cloud Firestore. لا تُنشأ أرقام أو سجلات تجريبية.</span><span className="report-note-status">{reportLoaded ? 'تم تحميل البيانات' : 'بانتظار اختيار الفترة'}</span></div>
+    <div className="panel report-result"><div className="panel-heading"><div><h2>{reportNames[reportType]}</h2><p>{from || 'بداية الفترة'} — {to || 'نهاية الفترة'}{employee ? ` · الموظف ${employee}` : ' · جميع الموظفين'}</p></div><button className="icon-button" title="تنزيل التقرير" disabled={!reportLoaded || reportLoading} onClick={() => exportReport('الملف')}><ArrowDownToLine size={17} /></button></div>{!reportLoaded ? <EmptyState title="حدّد الفلاتر واعرض التقرير" description="تُحمّل البيانات الفعلية. لا تُنشأ سجلات تجريبية." icon="records" /> : reportType === 'vacations' ? filteredVacations.length ? <div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>نوع الإجازة</th><th>من</th><th>إلى</th><th>الأيام</th><th>الحالة</th></tr></thead><tbody>{filteredVacations.map(item => <tr key={item.id}><td>{item.employeeName}</td><td>{item.employeeId}</td><td>{item.type}</td><td>{item.startDate}</td><td>{item.endDate}</td><td>{item.totalDays}</td><td><StatusBadge status={item.status} /></td></tr>)}</tbody></table></div> : <EmptyState title="لا توجد طلبات إجازة" description="لا توجد طلبات ضمن الفترة والفلاتر المحددة." icon="records" /> : reportType === 'summaries' ? groupedEmployeeRows.length ? <div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>السجلات</th><th>أيام مكتملة</th><th>الغياب</th><th>التأخير</th></tr></thead><tbody>{groupedEmployeeRows.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.id}</td><td>{item.records}</td><td>{item.completed}</td><td>{item.absences}</td><td>{item.late}</td></tr>)}</tbody></table></div> : <EmptyState title="لا توجد ملخصات" description="لا توجد سجلات موظفين ضمن الفترة المحددة." icon="records" /> : reportRangeRows.length ? <div className="table-scroll"><table><thead><tr><th>الموظف</th><th>الرقم الوظيفي</th><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الحالة</th></tr></thead><tbody>{reportRangeRows.map(row => <tr key={row.id}><td>{row.employeeName}</td><td>{row.employeeId}</td><td>{row.date}</td><td>{row.checkIn ?? '—'}</td><td>{row.checkOut ?? '—'}</td><td><StatusBadge status={row.status} /></td></tr>)}</tbody></table></div> : <EmptyState title="لا توجد سجلات مطابقة" description="لا توجد سجلات ضمن الفترة والفلاتر المحددة." icon="records" />}</div>
+    <div className="report-note"><ShieldCheck size={15} /><span>تعرض هذه الصفحة البيانات الفعلية فقط.</span><span className="report-note-status">{reportLoaded ? 'تم تحميل البيانات' : 'بانتظار اختيار الفترة'}</span></div>
     <section className="panel monthly-archive"><div className="panel-heading"><div><h2>أرشيف التقارير الشهرية</h2><p>تقارير الحضور التي أُتيحت للمشرفين بعد إغلاق كل شهر.</p></div><CalendarRange size={17} className="muted-icon" /></div>{monthlyArchive.length ? <div className="monthly-archive-list">{monthlyArchive.map(item => <div key={item.id}><span className="archive-month">{new Intl.DateTimeFormat('ar-EG', { month: 'long', year: 'numeric' }).format(new Date(item.year, item.month - 1, 1))}</span><span className="archive-date">{new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium' }).format(new Date(item.generatedAt))}</span><Button variant="secondary" size="small" onClick={() => void openArchivedReport(item)}>عرض البيانات</Button><Button variant="secondary" size="small" onClick={() => void downloadArchivedReport(item)}><Download size={14} />تنزيل الملف</Button></div>)}</div> : <EmptyState title="لا توجد تقارير شهرية منشورة" description="تظهر بيانات الشهر بعد أن ينشئها المالك أو مشرف مخوّل. نزّل التقرير مجدداً عند الحاجة." icon="records" />}</section>
   </>
 }

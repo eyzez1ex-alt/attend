@@ -1,6 +1,6 @@
 export type AttendanceStatus = 'present' | 'absent' | 'late' | 'leave' | 'official-holiday' | 'weekly-holiday'
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
-export type SystemRole = 'owner' | 'moderator' | 'employee'
+export type SystemRole = 'owner' | 'manager' | 'moderator' | 'employee'
 
 export interface Employee {
   id: string
@@ -9,6 +9,10 @@ export interface Employee {
   name: string
   email: string
   department: string
+  weeklyOffDays?: number[]
+  monthlyOffDates?: string[]
+  shiftId?: string
+  extraWorkDates?: string[]
   active: boolean
   device: 'assigned' | 'unassigned' | 'unknown'
 }
@@ -20,6 +24,25 @@ export interface ModeratorAccess {
   email: string
   status: 'pending' | 'active' | 'revoked'
   grantedAt?: string
+}
+export interface Department { id: string; name: string; active: boolean }
+export interface WorkShift { id: string; name: 'morning' | 'evening' | 'night'; startTime: string; checkInOpensAt: string; checkInClosesAt: string; checkOutOpensAt: string; checkOutClosesAt: string; active: boolean }
+export interface EmployeeRequest {
+  id: string
+  employeeId: string
+  employeeName: string
+  kind: 'vacation' | 'missed-check-in' | 'missed-check-out' | 'attendance-correction'
+  status: ApprovalStatus
+  workDate?: string
+  startDate?: string
+  endDate?: string
+  type?: string
+  requestedTime?: string
+  notes: string
+  approvals: string[]
+  proposedCheckIn?: string
+  proposedCheckOut?: string
+  proposedStatus?: AttendanceStatus
 }
 export interface MonthlyAttendanceReport {
   year: number
@@ -52,6 +75,10 @@ export interface Attendance {
   checkOut?: string
   status: AttendanceStatus
   gpsVerified: boolean | null
+  /** Location selected at check-in; check-out must use this same site. */
+  locationId?: string
+  overtime?: boolean
+  arrivalClassification?: 'early' | 'on-time' | 'late'
 }
 export interface AttendanceActionResult {
   geofenceStatus: 'inside' | 'outside'
@@ -68,6 +95,7 @@ export interface Vacation {
   endDate: string
   totalDays: number
   status: ApprovalStatus
+  approvals?: string[]
   notes?: string
 }
 export interface OfficialHoliday {
@@ -81,10 +109,11 @@ export interface OfficialHoliday {
   notes?: string
 }
 export interface WorkLocation {
+  id?: string
   name: string
   latitude: number
   longitude: number
-  radiusMeters: 600
+  radiusMeters: number
   geofenceStatus: 'configured' | 'not-configured'
 }
 export interface AttendanceStatistics {

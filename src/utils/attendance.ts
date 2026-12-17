@@ -23,7 +23,7 @@ export function countCompletedAttendanceDays(
   return new Set(records.filter(isCompletedAttendanceDay).map(record => `${record.employeeId}:${record.date}`)).size
 }
 
-const toIsoDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+const toIsoDate = (date: Date) => `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
 
 /** Returns dates eligible for attendance evaluation; it invents no holiday calendar. */
 export function getEligibleWorkingDates(startDate: string, endDate: string, policy: WorkingDayPolicy): string[] {
@@ -32,13 +32,13 @@ export function getEligibleWorkingDates(startDate: string, endDate: string, poli
   const weeklyOffDays = new Set(policy.weeklyOffDays)
   const approvedVacations = policy.vacations.filter(item => item.status === 'approved')
   const eligible: string[] = []
-  const cursor = new Date(`${startDate}T00:00:00`)
-  const end = new Date(`${endDate}T00:00:00`)
+  const cursor = new Date(`${startDate}T00:00:00Z`)
+  const end = new Date(`${endDate}T00:00:00Z`)
   while (cursor <= end) {
     const date = toIsoDate(cursor)
     const onApprovedVacation = approvedVacations.some(vacation => date >= vacation.startDate && date <= vacation.endDate)
-    if (!holidayDates.has(date) && !weeklyOffDays.has(cursor.getDay()) && !onApprovedVacation) eligible.push(date)
-    cursor.setDate(cursor.getDate() + 1)
+    if (!holidayDates.has(date) && !weeklyOffDays.has(cursor.getUTCDay()) && !onApprovedVacation) eligible.push(date)
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
   }
   return eligible
 }

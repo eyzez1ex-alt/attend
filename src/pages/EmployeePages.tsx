@@ -36,6 +36,11 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
   const hasCheckOut = Boolean(attendance?.checkOut)
 
   const checkLocation = () => {
+    if (hasCheckIn && !attendance?.locationId) {
+      setState('awaiting-server')
+      setMessage('سجل الحضور الحالي غير مرتبط بموقع عمل، لذلك لا يمكن اعتماد الانصراف منه. أرسل طلب تصحيح للمسؤول.')
+      return
+    }
     if (!navigator.geolocation) {
       setState('permission-unavailable')
       setMessage('الموقع غير متاح في هذا المتصفح. فعّل خدمات الموقع أو استخدم متصفحاً يدعمها.')
@@ -46,7 +51,10 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
     navigator.geolocation.getCurrentPosition(async position => {
       try {
         const currentCoordinates = { latitude: position.coords.latitude, longitude: position.coords.longitude }
-        const result = await attendanceService.verifyAttendanceLocation(currentCoordinates)
+        const result = await attendanceService.verifyAttendanceLocation({
+          ...currentCoordinates,
+          ...(hasCheckIn && attendance?.locationId ? { requiredLocationId: attendance.locationId } : {}),
+        })
         if (!result.data) {
           setState('awaiting-server')
           setMessage(result.error?.message ?? 'لم يتم التحقق من الموقع. تأكد من إعداد موقع العمل في لوحة الإدارة.')
@@ -54,7 +62,7 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
         }
         if (result.data.geofenceStatus === 'outside') {
           setState('outside')
-          setMessage('موقعك خارج نطاق العمل البالغ ٦٠٠ متر. تم تعطيل زري الحضور والانصراف.')
+          setMessage('موقعك خارج جميع نطاقات العمل المسموح بها. تم تعطيل زري الحضور والانصراف.')
           return
         }
         setCoordinates(currentCoordinates)
@@ -82,23 +90,23 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
       setActiveAction(null)
       if (!result.data) {
           setState('awaiting-server')
-        setMessage(result.error?.message ?? 'لم تُسجل العملية. تحقق من صلاحيات Firestore واتصال الإنترنت.')
+          setMessage(result.error?.message ?? 'لم تُسجل العملية. تحقق من صلاحيات الحساب والاتصال بالإنترنت.')
         return
       }
       if (result.data.geofenceStatus === 'outside') {
         setState('outside')
-        setMessage('موقعك خارج نطاق العمل البالغ ٦٠٠ متر. لن يتم تسجيل العملية.')
+        setMessage('موقعك خارج النطاق المسموح. لن يتم تسجيل العملية.')
         return
       }
       if (!result.data.attendance || !result.data.attendance.checkIn || (action === 'check-out' && !result.data.attendance.checkOut)) {
         setState('awaiting-server')
-        setMessage('لم تُحفظ العملية. تحقق من صلاحيات Firestore واتصال الإنترنت.')
+        setMessage('لم تُحفظ العملية. تحقق من صلاحيات الحساب والاتصال بالإنترنت.')
         return
       }
       onAttendanceChange(result.data.attendance)
       setCoordinates(null)
       setState('recorded')
-      setMessage(action === 'check-in' ? 'سُجل الحضور في Firestore. أعد فحص موقعك قبل الانصراف؛ فحص GPS يتم في المتصفح.' : 'سُجل الانصراف في Firestore واكتمل اليوم.')
+      setMessage(action === 'check-in' ? 'سُجل الحضور. أعد فحص موقعك قبل الانصراف؛ فحص GPS يتم في المتصفح.' : 'سُجل الانصراف واكتمل اليوم.')
     } catch {
       setActiveAction(null)
       setState('awaiting-server')
@@ -110,10 +118,10 @@ function AttendanceAction({ attendance, onAttendanceChange }: { attendance: Atte
   const permissionError = state === 'permission-unavailable'
   const blockedOutside = state === 'outside'
   const checkInEnabled = state === 'inside' && !hasCheckIn
-  const checkOutEnabled = state === 'inside' && hasCheckIn && !hasCheckOut
+  const checkOutEnabled = state === 'inside' && hasCheckIn && Boolean(attendance?.locationId) && !hasCheckOut
   const locationLabel = state === 'requesting' ? 'جارٍ تحديد الموقع' : state === 'inside' ? 'داخل النطاق حسب الجهاز' : state === 'outside' || permissionError || state === 'awaiting-server' || state === 'recorded' ? 'إعادة فحص الموقع' : 'فحص الموقع'
   return <div className="checkin-card"><div className="checkin-orbit orbit-one" /><div className="checkin-orbit orbit-two" /><div className="checkin-main">
-    <span className="checkin-label"><MapPin size={15} />نطاق العمل · ٦٠٠ متر</span>
+    <span className="checkin-label"><MapPin size={15} />نطاقات مواقع العمل</span>
     <button className="location-check-button" type="button" disabled={isLoading} onClick={checkLocation}><MapPin size={14} />{locationLabel}</button>
     <div className="attendance-actions">
       <button className={`checkin-button ${checkInEnabled ? 'is-enabled' : ''} ${hasCheckIn || !checkInEnabled ? 'is-locked' : ''} ${permissionError ? 'is-error' : ''}`} disabled={isLoading || !checkInEnabled} onClick={() => void register('check-in')}>
@@ -134,7 +142,7 @@ export function EmployeeHome() {
   const [employee, setEmployee] = useState<Employee | null>(null)
   const [notice, setNotice] = useState('')
   useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 30000); return () => window.clearInterval(timer) }, [])
-  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
   useEffect(() => {
     let active = true
     Promise.all([employeeService.getCurrentEmployee(), attendanceService.getAttendance({ from: todayIso, to: todayIso })]).then(([profile, attendance]) => {
@@ -151,7 +159,7 @@ export function EmployeeHome() {
   return <>
     <div className="employee-greeting"><div><div className="eyebrow">مساحة الموظف</div><h1>{employee ? `مرحباً، ${employee.name}` : 'مرحباً بعودتك'}</h1><p>{employee ? `رقم الموظف ${employee.id} · ${employee.department || 'القسم غير محدد'}` : 'سيظهر اسمك ورقمك الوظيفي بعد ربط ملف الحساب.'}</p></div><div className="employee-date"><span>{date}</span><strong>{time}</strong></div></div>
     <div className="employee-home-grid"><div className="employee-main-column"><AttendanceAction attendance={todayAttendance} onAttendanceChange={setTodayAttendance} /><div className="employee-stats-grid"><MetricCard label="أيام الحضور" icon={Check} /><MetricCard label="أيام الغياب" icon={Activity} /><MetricCard label="التأخيرات" icon={TimerReset} /></div></div><div className="employee-side-column"><section className="panel today-panel"><div className="panel-heading"><div><h2>حالة اليوم</h2><p>ملخص تسجيل الحضور</p></div><Clock3 size={18} className="muted-icon" /></div><div className="today-status"><div className="status-glyph"><Clock3 size={20} /></div><div><strong>{todayAttendance?.checkOut ? 'اكتمل الحضور والانصراف' : todayAttendance?.checkIn ? 'تم الحضور، بانتظار الانصراف' : 'لا يوجد سجل اليوم'}</strong><span>{todayAttendance ? 'وصلت حالة اليوم من الخدمة.' : 'ستظهر حالتك بعد وصول سجل حقيقي.'}</span></div></div><div className="today-meta"><span>وقت الحضور</span><strong>{todayAttendance?.checkIn ?? '—'}</strong><span>وقت الانصراف</span><strong>{todayAttendance?.checkOut ?? '—'}</strong></div></section><section className="panel employee-identity"><div className="employee-id-mark">{employee?.name.slice(0, 1) ?? 'م'}</div><div><strong>بيانات الموظف</strong><p>الاسم: {employee?.name ?? '—'}<br />الرقم الوظيفي: {employee?.id ?? '—'}</p></div></section><DeviceCard state={deviceState} /></div></div>
-    <div className="employee-home-bottom"><section className="panel"><div className="panel-heading"><div><h2>آخر أيام الحضور</h2><p>سجل موجز من بياناتك</p></div><a className="text-link" href="/employee/history">عرض السجل</a></div>{todayAttendance ? <div className="today-meta"><span>التاريخ</span><strong>{todayAttendance.date}</strong><span>الحالة</span><strong><StatusBadge status={todayAttendance.status} /></strong></div> : <EmptyState title="سجل حضورك فارغ حالياً" description="ستظهر أيام الحضور هنا بعد وصول سجلات Firebase." icon="records" />}</section><section className="panel employee-policy"><div className="policy-icon"><ShieldCheck size={20} /></div><div><strong>خصوصية وموقع آمن</strong><p>يفحص المتصفح موقعك ويكتب سجل الحضور في Firestore. يمكن تزوير GPS؛ التحقق الأمني يحتاج خادماً موثوقاً.</p><span>النطاق المحدد: ٦٠٠ متر حول موقع العمل</span></div></section></div>
+    <div className="employee-home-bottom"><section className="panel"><div className="panel-heading"><div><h2>آخر أيام الحضور</h2><p>سجل موجز من بياناتك</p></div><a className="text-link" href="/employee/history">عرض السجل</a></div>{todayAttendance ? <div className="today-meta"><span>التاريخ</span><strong>{todayAttendance.date}</strong><span>الحالة</span><strong><StatusBadge status={todayAttendance.status} /></strong></div> : <EmptyState title="سجل حضورك فارغ حالياً" description="ستظهر أيام الحضور هنا بعد تسجيلها." icon="records" />}</section><section className="panel employee-policy"><div className="policy-icon"><ShieldCheck size={20} /></div><div><strong>خصوصية وموقع آمن</strong><p>يفحص المتصفح موقعك ويسجل الحضور. يمكن تزوير GPS؛ التحقق الأمني يحتاج خادماً موثوقاً.</p><span>يتحدد النطاق بحسب الموقع المختار.</span></div></section></div>
     {notice && <InlineNotice>{notice}</InlineNotice>}
   </>
 }
@@ -176,7 +184,7 @@ export function EmployeeHistory() {
   }, [from, to])
   const filtered = records.filter(record => !filter || record.status === filter)
   const marks = Object.fromEntries(records.map(record => [record.date, record.status]))
-  return <><PageHeading eyebrow="سجلك الشخصي" title="سجل الحضور" description="راجع أيام حضورك وساعات تسجيلك من Firebase." actions={<label className="history-filter"><span>الحالة</span><select value={filter} onChange={e => setFilter(e.target.value)}><option value="">كل الحالات</option><option value="present">حاضر</option><option value="late">متأخر</option><option value="leave">في إجازة</option></select></label>} />{notice && <InlineNotice>{notice}</InlineNotice>}<MonthCalendar month={month} onMonthChange={setMonth} mode={mode} onModeChange={setMode} marks={marks} /><section className="panel employee-history-table"><div className="panel-heading"><div><h2>تفاصيل الأيام</h2><p>الحضور والانصراف حسب اليوم</p></div><span className="count-pill">{filtered.length}</span></div>{filtered.length ? <div className="table-scroll"><table><thead><tr><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الحالة</th></tr></thead><tbody>{filtered.map(record => <tr key={record.id}><td>{record.date}</td><td>{record.checkIn ?? '—'}</td><td>{record.checkOut ?? '—'}</td><td><StatusBadge status={record.status} /></td></tr>)}</tbody></table></div> : <EmptyState title="لا توجد سجلات لهذا الشهر" description="ستظهر سجلات الحضور هنا عند وصول بيانات فعلية." icon="records" />}</section></>
+  return <><PageHeading eyebrow="سجلك الشخصي" title="سجل الحضور" description="راجع أيام حضورك وساعات تسجيلك." actions={<label className="history-filter"><span>الحالة</span><select value={filter} onChange={e => setFilter(e.target.value)}><option value="">كل الحالات</option><option value="present">حاضر</option><option value="late">متأخر</option><option value="leave">في إجازة</option></select></label>} />{notice && <InlineNotice>{notice}</InlineNotice>}<MonthCalendar month={month} onMonthChange={setMonth} mode={mode} onModeChange={setMode} marks={marks} /><section className="panel employee-history-table"><div className="panel-heading"><div><h2>تفاصيل الأيام</h2><p>الحضور والانصراف حسب اليوم</p></div><span className="count-pill">{filtered.length}</span></div>{filtered.length ? <div className="table-scroll"><table><thead><tr><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الحالة</th></tr></thead><tbody>{filtered.map(record => <tr key={record.id}><td>{record.date}</td><td>{record.checkIn ?? '—'}</td><td>{record.checkOut ?? '—'}</td><td><StatusBadge status={record.status} /></td></tr>)}</tbody></table></div> : <EmptyState title="لا توجد سجلات لهذا الشهر" description="ستظهر سجلات الحضور هنا عند وصول بيانات فعلية." icon="records" />}</section></>
 }
 
 export function EmployeeStatistics() {
@@ -216,7 +224,7 @@ export function EmployeeVacations() {
     const result = await vacationService.createVacation({ employeeId: '', employeeName: '', type: draft.type, startDate: draft.startDate, endDate: draft.endDate, totalDays: daysBetween(draft.startDate, draft.endDate), notes: draft.notes })
     if (result.error) { setNotice(result.error.message); return }
     if (result.data) setItems(list => [result.data!, ...list])
-    setDraft(blankRequest); setDialog(false); setNotice('تم إرسال طلب الإجازة إلى Firebase.')
+    setDraft(blankRequest); setDialog(false); setNotice('تم إرسال طلب الإجازة.')
   }
   return <><PageHeading eyebrow="طلب إجازة" title="إجازاتي" description="أنشئ طلباً وتابع حالة المراجعة وسجل الإجازات." actions={<Button onClick={() => setDialog(true)}><CalendarDays size={16} />طلب إجازة</Button>} /><div className="vacation-policy panel"><CalendarDays size={18} /><span>لن يُعتمد الطلب حتى مراجعته من مسؤول النظام.</span></div>{notice && <InlineNotice>{notice}</InlineNotice>}{items.length === 0 ? <div className="panel empty-panel"><EmptyState title="لا توجد طلبات إجازة" description="ستظهر طلباتك وحالات الموافقة هنا." icon="records" action={<Button variant="secondary" onClick={() => setDialog(true)}>إنشاء طلب</Button>} /></div> : <div className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>نوع الإجازة</th><th>من</th><th>إلى</th><th>عدد الأيام</th><th>حالة الطلب</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td>{item.type}</td><td>{item.startDate}</td><td>{item.endDate}</td><td>{item.totalDays}</td><td><StatusBadge status={item.status} /></td></tr>)}</tbody></table></div></div>}<section className="panel history-panel"><div className="panel-heading"><div><h2>سجل الإجازات</h2><p>الطلبات السابقة وقراراتها</p></div><CalendarDays size={17} className="muted-icon" /></div>{items.some(i => i.status !== 'pending') ? <EmptyState title="لا توجد قرارات بعد" description="ستظهر الطلبات المعتمدة أو المرفوضة في هذا السجل." /> : <EmptyState title="لا يوجد سجل سابق" description="لا توجد إجازات سابقة مرتبطة بحسابك." icon="records" />}</section>{dialog && <Modal title="طلب إجازة" description="سيُرسل الطلب إلى سجل الإجازات المرتبط بحسابك." onClose={() => setDialog(false)}><form className="modal-form" onSubmit={submit}><FormField label="نوع الإجازة"><select required value={draft.type} onChange={e => setDraft({ ...draft, type: e.target.value })}><option value="">اختر النوع</option><option>سنوية</option><option>مرضية</option><option>طارئة</option><option>أخرى</option></select></FormField><FormField label="تاريخ البداية"><input type="date" required value={draft.startDate} onChange={e => setDraft({ ...draft, startDate: e.target.value })} /></FormField><FormField label="تاريخ النهاية"><input type="date" min={draft.startDate} required value={draft.endDate} onChange={e => setDraft({ ...draft, endDate: e.target.value })} /></FormField><FormField label="ملاحظات"><textarea rows={3} value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></FormField><div className="form-callout"><CalendarDays size={15} />إجمالي الأيام التقويمي: {daysBetween(draft.startDate, draft.endDate) || '—'}</div><div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(false)}>إلغاء</Button><Button type="submit">إرسال للمراجعة</Button></div></form></Modal>}</>
 }
@@ -235,5 +243,5 @@ export function EmployeeProfile() {
     return () => { active = false }
   }, [])
   const logout = async () => { const result = await authService.logout(); setNotice(result.error?.message ?? 'تم إنهاء الجلسة.') }
-  return <><PageHeading eyebrow="الحساب" title="الملف الشخصي والجهاز" description="معلومات الحساب والجهاز المسجل للموظف." /><div className="profile-layout"><section className="panel profile-card"><div className="profile-hero"><div className="profile-large-avatar">م</div><div><div className="eyebrow">الملف الشخصي</div><h2>{employee?.name ?? 'اسم الموظف غير متاح'}</h2><p>{employee?.email ?? 'تُحمّل بيانات الملف من خدمة الحساب.'}</p></div></div><div className="detail-list profile-details"><div><span>الاسم</span><strong>{employee?.name ?? '—'}</strong></div><div><span>الرقم الوظيفي</span><strong>{employee?.id ?? '—'}</strong></div><div><span>البريد الإلكتروني</span><strong>{employee?.email ?? '—'}</strong></div><div><span>القسم</span><strong>{employee?.department ?? '—'}</strong></div><div><span>نوع الحساب</span><strong>موظف</strong></div></div></section><div className="profile-side"><section className="panel"><div className="panel-heading"><div><h2>الجهاز</h2><p>الجهاز المرتبط بحساب الحضور</p></div><Smartphone size={18} className="muted-icon" /></div><DeviceCard state={deviceState} /><div className="form-callout"><ShieldCheck size={15} />لا يمكن تغيير الجهاز من مساحة الموظف.</div></section><section className="panel logout-panel"><div className="logout-mark"><Fingerprint size={19} /></div><div><strong>إنهاء الجلسة</strong><p>يُنهي هذا الإجراء جلسة Firebase الحالية.</p></div><Button variant="secondary" onClick={logout}>تسجيل الخروج</Button></section></div></div>{notice && <InlineNotice>{notice}</InlineNotice>}</>
+  return <><PageHeading eyebrow="الحساب" title="الملف الشخصي والجهاز" description="معلومات الحساب والجهاز المسجل للموظف." /><div className="profile-layout"><section className="panel profile-card"><div className="profile-hero"><div className="profile-large-avatar">م</div><div><div className="eyebrow">الملف الشخصي</div><h2>{employee?.name ?? 'اسم الموظف غير متاح'}</h2><p>{employee?.email ?? 'تُحمّل بيانات الملف من خدمة الحساب.'}</p></div></div><div className="detail-list profile-details"><div><span>الاسم</span><strong>{employee?.name ?? '—'}</strong></div><div><span>الرقم الوظيفي</span><strong>{employee?.id ?? '—'}</strong></div><div><span>البريد الإلكتروني</span><strong>{employee?.email ?? '—'}</strong></div><div><span>القسم</span><strong>{employee?.department ?? '—'}</strong></div><div><span>نوع الحساب</span><strong>موظف</strong></div></div></section><div className="profile-side"><section className="panel"><div className="panel-heading"><div><h2>الجهاز</h2><p>الجهاز المرتبط بحساب الحضور</p></div><Smartphone size={18} className="muted-icon" /></div><DeviceCard state={deviceState} /><div className="form-callout"><ShieldCheck size={15} />لا يمكن تغيير الجهاز من مساحة الموظف.</div></section><section className="panel logout-panel"><div className="logout-mark"><Fingerprint size={19} /></div><div><strong>إنهاء الجلسة</strong><p>يُنهي هذا الإجراء جلسة حسابك الحالية.</p></div><Button variant="secondary" onClick={logout}>تسجيل الخروج</Button></section></div></div>{notice && <InlineNotice>{notice}</InlineNotice>}</>
 }

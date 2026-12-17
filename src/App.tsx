@@ -10,10 +10,15 @@ const EmployeesPage = lazy(() => import('./pages/AdminPages').then(page => ({ de
 const EmployeeDetailsPage = lazy(() => import('./pages/AdminPages').then(page => ({ default: page.EmployeeDetailsPage })))
 const AccessManagementPage = lazy(() => import('./pages/AdminPages').then(page => ({ default: page.AccessManagementPage })))
 const AttendancePage = lazy(() => import('./pages/AdminPages').then(page => ({ default: page.AttendancePage })))
-const LocationPage = lazy(() => import('./pages/AdminPages').then(page => ({ default: page.LocationPage })))
 const VacationsPage = lazy(() => import('./pages/AdminPages').then(page => ({ default: page.VacationsPage })))
 const HolidaysPage = lazy(() => import('./pages/AdminPages').then(page => ({ default: page.HolidaysPage })))
 const ReportsPage = lazy(() => import('./pages/AdminPages').then(page => ({ default: page.ReportsPage })))
+const DepartmentsPage = lazy(() => import('./pages/OrganizationPages').then(page => ({ default: page.DepartmentsPage })))
+const ReviewRequestsPage = lazy(() => import('./pages/OrganizationPages').then(page => ({ default: page.ReviewRequestsPage })))
+const ShiftSettingsPage = lazy(() => import('./pages/OrganizationPages').then(page => ({ default: page.ShiftSettingsPage })))
+const EmployeeRequestsPage = lazy(() => import('./pages/OrganizationPages').then(page => ({ default: page.EmployeeRequestsPage })))
+const EmployeeAttendancePage = lazy(() => import('./pages/EmployeeAttendancePage'))
+const LocationManagementPage = lazy(() => import('./pages/LocationManagementPage'))
 const EmployeeHome = lazy(() => import('./pages/EmployeePages').then(page => ({ default: page.EmployeeHome })))
 const EmployeeHistory = lazy(() => import('./pages/EmployeePages').then(page => ({ default: page.EmployeeHistory })))
 const EmployeeStatistics = lazy(() => import('./pages/EmployeePages').then(page => ({ default: page.EmployeeStatistics })))
@@ -44,17 +49,23 @@ export default function App() {
   const updateTheme = (next: Theme) => { setTheme(next); window.localStorage.setItem('attendance-theme', next) }
   return <Suspense fallback={<div className="route-loading" role="status"><span className="loading-ring" />جارٍ تحميل الصفحة</div>}><Routes>
     <Route path="/login" element={sessionState.loading ? <div className="route-loading" role="status"><span className="loading-ring" />جارٍ التحقق من الجلسة</div> : sessionState.session ? <Navigate to={sessionState.session.role === 'employee' ? '/employee' : '/admin'} replace /> : <LoginPage theme={theme} onThemeChange={updateTheme} />} />
-    <Route element={<RequireRole state={sessionState} roles={['owner', 'moderator']} />}>
+    <Route element={<RequireRole state={sessionState} roles={['owner', 'manager', 'moderator']} />}>
     <Route path="/admin" element={sessionState.session ? <AdminLayout theme={theme} onThemeChange={updateTheme} session={sessionState.session} /> : null}>
       <Route index element={<AdminOverview />} />
       <Route path="employees" element={<EmployeesPage />} />
       <Route path="employees/:employeeId" element={<EmployeeDetailsPage />} />
+      <Route path="departments" element={<DepartmentsPage />} />
+      <Route path="requests" element={<ReviewRequestsPage />} />
       <Route path="attendance" element={<AttendancePage />} />
-      <Route path="location" element={<LocationPage />} />
       <Route path="vacations" element={<VacationsPage />} />
       <Route path="holidays" element={<HolidaysPage />} />
       <Route path="reports" element={<ReportsPage />} />
-      <Route element={<RequireRole state={sessionState} roles={['owner']} />}>
+      <Route path="self-attendance" element={<EmployeeAttendancePage />} />
+      <Route element={<RequireRole state={sessionState} roles={['owner', 'manager']} />}>
+        <Route path="location" element={<LocationManagementPage />} />
+        <Route path="shifts" element={<ShiftSettingsPage />} />
+      </Route>
+      <Route element={<RequireRole state={sessionState} roles={['owner', 'manager']} />}>
         <Route path="access" element={<AccessManagementPage />} />
       </Route>
     </Route>
@@ -65,6 +76,7 @@ export default function App() {
       <Route path="history" element={<EmployeeHistory />} />
       <Route path="statistics" element={<EmployeeStatistics />} />
       <Route path="vacations" element={<EmployeeVacations />} />
+      <Route path="requests" element={<EmployeeRequestsPage />} />
       <Route path="profile" element={<EmployeeProfile />} />
     </Route>
     </Route>
