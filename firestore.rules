@@ -341,7 +341,7 @@ service cloud.firestore {
     }
     match /monthlyReports/{reportId} {
       allow get, list: if privileged();
-      allow create, update: if manager()
+      allow create, update: if privileged()
         && request.resource.data.keys().hasOnly(['reportYear', 'reportMonth', 'generatedAt', 'generatedByUid', 'recordCount'])
         && request.resource.data.keys().hasAll(['reportYear', 'reportMonth', 'generatedAt', 'generatedByUid', 'recordCount'])
         && request.resource.data.reportYear is int && request.resource.data.reportYear >= 2020 && request.resource.data.reportYear <= 2100
