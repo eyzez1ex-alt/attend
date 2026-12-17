@@ -239,44 +239,71 @@ async function runWrite<T>(operation: string, variables: Vars): Promise<T> {
       const employeeCode = string(variables.employeeCode)
       if (!/^\d{5}$/.test(employeeCode)) throw error('INVALID_EMPLOYEE_CODE', 'رقم الموظف يجب أن يتكون من خمسة أرقام.')
       const firebaseUid = string(variables.firebaseUid)
-      if (firebaseUid) {
-        const linkedAccount = await getDoc(doc(database, tables.employeeAccounts, firebaseUid))
-        if (linkedAccount.exists() && linkedAccount.data().employeeCode !== employeeCode) throw error('already-exists', 'حساب تسجيل الدخول هذا مرتبط بملف موظف آخر.')
-      }
+      if (!firebaseUid || firebaseUid.length > 128) throw error('EMPLOYEE_UID_REQUIRED', 'أدخل UID صالحاً لحساب Firebase Authentication الموجود مسبقاً.')
       const target = doc(database, tables.employees, employeeCode)
-      if ((await getDoc(target)).exists()) throw error('already-exists', 'رقم الموظف مسجل بالفعل.')
-      if (string(variables.department)) {
-        const department = await getDoc(doc(database, tables.departments, string(variables.department)))
-        if (!department.exists() || department.data().isActive !== true) throw error('INVALID_DEPARTMENT', 'اختر قسماً نشطاً من قائمة الأقسام.')
-      }
-      const employee: Row = { ...variables, employeeCode, email: normalizedEmail(variables.email), createdAt: now(), updatedAt: now() }
-      await setDoc(target, employee)
-      if (string(employee.firebaseUid)) await setDoc(doc(database, tables.employeeAccounts, string(employee.firebaseUid)), {
-        employeeCode, email: employee.email, isActive: employee.isActive === true, updatedAt: now(),
+      const accountRef = doc(database, tables.employeeAccounts, firebaseUid)
+      const departmentId = string(variables.department)
+      const departmentRef = departmentId ? doc(database, tables.departments, departmentId) : null
+      const createdAt = now()
+      const employee: Row = { ...variables, employeeCode, firebaseUid, email: normalizedEmail(variables.email), createdAt, updatedAt: createdAt }
+      const auditRef = doc(collection(database, tables.logs))
+      await runTransaction(database, async transaction => {
+        const [existingEmployee, existingAccount, department] = await Promise.all([
+          transaction.get(target),
+          transaction.get(accountRef),
+          departmentRef ? transaction.get(departmentRef) : Promise.resolve(null),
+        ])
+        if (existingEmployee.exists()) throw error('EMPLOYEE_CODE_TAKEN', 'رقم الموظف مستخدم بالفعل؛ يجري اختيار رقم آخر.')
+        if (existingAccount.exists()) throw error('EMPLOYEE_UID_ALREADY_LINKED', 'حساب Firebase هذا مرتبط بالفعل بملف موظف آخر.')
+        if (departmentRef && (!department?.exists() || department.data()?.isActive !== true)) {
+          throw error('INVALID_DEPARTMENT', 'اختر قسماً نشطاً من قائمة الأقسام.')
+        }
+        transaction.set(target, employee)
+        transaction.set(accountRef, { employeeCode, email: employee.email, isActive: employee.isActive === true, updatedAt: createdAt })
+        transaction.set(auditRef, {
+          actorUid: current.uid, actorEmail: normalizedEmail(current.email), action: 'إنشاء ملف موظف',
+          previousValue: '', newValue: employeeCode + ' · ' + string(employee.fullName),
+          employeeCode, employeeName: string(employee.fullName), createdAt,
+        })
       })
-      await audit('إنشاء ملف موظف', '', employeeCode + ' · ' + string(employee.fullName), employee)
       return { employee } as T
     }
     case 'UpdateEmployee': {
       await requireOwnerOrManager()
       const code = string(variables.existingCode || variables.employeeCode)
       const target = doc(database, tables.employees, code)
-      const before = await getDoc(target)
-      if (!before.exists()) throw error('NOT_FOUND', 'لم يُعثر على ملف الموظف.')
-      const employee: Row = { ...before.data(), ...variables, employeeCode: code, email: normalizedEmail(variables.email), updatedAt: now() }
-      delete employee.existingCode
-      const newUid = string(employee.firebaseUid)
-      const oldUid = string(before.data().firebaseUid)
-      const emailChanged = normalizedEmail(before.data().email) !== normalizedEmail(employee.email)
-      if (oldUid !== newUid || emailChanged) await requireOwner()
-      if (newUid) {
-        const linkedAccount = await getDoc(doc(database, tables.employeeAccounts, newUid))
-        if (linkedAccount.exists() && linkedAccount.data().employeeCode !== code) throw error('already-exists', 'حساب تسجيل الدخول هذا مرتبط بملف موظف آخر.')
-      }
-      await setDoc(target, employee)
-      if (oldUid && oldUid !== newUid) await deleteDoc(doc(database, tables.employeeAccounts, oldUid))
-      if (newUid) await setDoc(doc(database, tables.employeeAccounts, newUid), { employeeCode: code, email: employee.email, isActive: employee.isActive === true, updatedAt: now() })
-      await audit('تعديل ملف موظف', string(before.data().fullName), string(employee.fullName), employee)
+      const updatedAt = now()
+      let savedEmployee: Row | null = null
+      await runTransaction(database, async transaction => {
+        const before = await transaction.get(target)
+        if (!before.exists()) throw error('NOT_FOUND', 'لم يُعثر على ملف الموظف.')
+        const previousEmployee = before.data()
+        const employee: Row = { ...previousEmployee, ...variables, employeeCode: code, email: normalizedEmail(variables.email), updatedAt }
+        delete employee.existingCode
+        const newUid = string(employee.firebaseUid)
+        const oldUid = string(previousEmployee.firebaseUid)
+        const identityChanged = oldUid !== newUid || normalizedEmail(previousEmployee.email) !== normalizedEmail(employee.email)
+        if (identityChanged && normalizedEmail(current.email) !== MODERATOR_OWNER_EMAIL) {
+          throw error('permission-denied', 'ربط UID أو تغيير البريد الإلكتروني متاح لمالك النظام فقط.')
+        }
+        if (newUid && newUid.length > 128) throw error('INVALID_FIREBASE_UID', 'UID غير صالح.')
+        const newAccountRef = newUid ? doc(database, tables.employeeAccounts, newUid) : null
+        const oldAccountRef = oldUid && oldUid !== newUid ? doc(database, tables.employeeAccounts, oldUid) : null
+        const [newAccount, oldAccount] = await Promise.all([
+          newAccountRef ? transaction.get(newAccountRef) : Promise.resolve(null),
+          oldAccountRef ? transaction.get(oldAccountRef) : Promise.resolve(null),
+        ])
+        if (newAccount?.exists() && newAccount.data().employeeCode !== code) {
+          throw error('EMPLOYEE_UID_ALREADY_LINKED', 'حساب Firebase هذا مرتبط بالفعل بملف موظف آخر.')
+        }
+        transaction.set(target, employee)
+        if (oldAccountRef && oldAccount?.exists()) transaction.delete(oldAccountRef)
+        if (newAccountRef) transaction.set(newAccountRef, { employeeCode: code, email: employee.email, isActive: employee.isActive === true, updatedAt })
+        savedEmployee = employee
+      })
+      const employee = savedEmployee ?? (await employeeByCode(code))
+      if (!employee) throw error('NOT_FOUND', 'لم يُعثر على ملف الموظف بعد التحديث.')
+      await audit('تعديل ملف موظف', '', string(employee.fullName), employee)
       return { employee } as T
     }
     case 'DeleteEmployee': {

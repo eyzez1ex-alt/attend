@@ -8,7 +8,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth'
-import { doc, getDoc, setDoc } from 'firebase/firestore'
+import { doc, getDoc } from 'firebase/firestore'
 import { MODERATOR_OWNER_EMAIL } from '../constants/access'
 import { getEligibleWorkingDates, isCompletedAttendanceDay } from '../utils/attendance'
 import { firebaseAuth, firebaseConfigured, firebaseFirestore } from './firebase'
@@ -48,53 +48,23 @@ function firebaseError(error: unknown): ApiError {
   return { code, message: messages[code] ?? 'تعذر إكمال تسجيل الدخول. تحقق من بيانات الحساب وإعدادات الخدمة.' }
 }
 
-async function sessionForUser(user: User, employeeCode = ''): Promise<ApiResult<AuthSession>> {
+async function sessionForUser(user: User): Promise<ApiResult<AuthSession>> {
   const email = user.email?.trim().toLocaleLowerCase() ?? ''
   if (email === MODERATOR_OWNER_EMAIL) return { data: { userId: user.uid, email, role: 'owner' }, error: null }
   if (!firebaseFirestore) return { data: null, error: { code: 'SERVICE_NOT_CONFIGURED', message: 'إعداد خدمة البيانات غير مكتمل.' } }
   const manager = await getDoc(doc(firebaseFirestore, 'managers', user.uid))
   if (manager.exists() && manager.data().status === 'ACTIVE' && manager.data().email?.toLocaleLowerCase() === email) {
-    await linkEmployeeProfileForPrivilegedUser(user, email, employeeCode)
     return { data: { userId: user.uid, email, role: 'manager' }, error: null }
   }
   const moderator = await getDoc(doc(firebaseFirestore, 'moderators', user.uid))
   if (moderator.exists() && moderator.data().status === 'ACTIVE' && moderator.data().email?.toLocaleLowerCase() === email) {
-    await linkEmployeeProfileForPrivilegedUser(user, email, employeeCode)
     return { data: { userId: user.uid, email, role: 'moderator' }, error: null }
   }
   const employeeAccount = await getDoc(doc(firebaseFirestore, 'employeeAccounts', user.uid))
   if (employeeAccount.exists() && employeeAccount.data().isActive === true && employeeAccount.data().email?.toLocaleLowerCase() === email) {
     return { data: { userId: user.uid, email, role: 'employee' }, error: null }
   }
-  // First login: an administrator may create the employee profile before the
-  // employee creates their own Auth account. The employee's email and 5-digit
-  // code bind that Auth UID to the pre-created profile.
-  if (/^\d{5}$/.test(employeeCode) && email) {
-    const profile = await getDoc(doc(firebaseFirestore, 'employees', employeeCode.trim()))
-    const data = profile.data()
-    if (profile.exists() && data?.isActive === true && data?.email?.toLocaleLowerCase() === email
-      && (!data?.firebaseUid || data.firebaseUid === user.uid)) {
-      await setDoc(profile.ref, { firebaseUid: user.uid, updatedAt: new Date().toISOString() }, { merge: true })
-      await setDoc(doc(firebaseFirestore, 'employeeAccounts', user.uid), {
-        employeeCode: employeeCode.trim(), email, isActive: true, updatedAt: new Date().toISOString(),
-      })
-      return { data: { userId: user.uid, email, role: 'employee' }, error: null }
-    }
-  }
   return { data: null, error: { code: 'ROLE_NOT_CONFIGURED', message: 'الحساب موجود، لكن لم يُربط بملف موظف نشط أو صلاحية مشرف.' } }
-}
-
-async function linkEmployeeProfileForPrivilegedUser(user: User, email: string, employeeCode: string) {
-  const code = employeeCode.trim()
-  if (!firebaseFirestore || !/^\d{5}$/.test(code)) return
-  const profile = await getDoc(doc(firebaseFirestore, 'employees', code))
-  const data = profile.data()
-  if (!profile.exists() || data?.isActive !== true || data?.email?.toLocaleLowerCase() !== email
-    || (data?.firebaseUid && data.firebaseUid !== user.uid)) return
-  await setDoc(profile.ref, { firebaseUid: user.uid, updatedAt: new Date().toISOString() }, { merge: true })
-  await setDoc(doc(firebaseFirestore, 'employeeAccounts', user.uid), {
-    employeeCode: code, email, isActive: true, updatedAt: new Date().toISOString(),
-  })
 }
 
 export const authService = {
@@ -103,7 +73,7 @@ export const authService = {
     try {
       await setPersistence(firebaseAuth, credentials.remember ? browserLocalPersistence : browserSessionPersistence)
       const result = await signInWithEmailAndPassword(firebaseAuth, credentials.email.trim(), credentials.password)
-      const session = await sessionForUser(result.user, credentials.accessCode.trim())
+      const session = await sessionForUser(result.user)
       if (session.data?.role === 'employee') {
         if (!/^\d{5}$/.test(credentials.accessCode.trim())) {
           await signOut(firebaseAuth)
@@ -248,6 +218,7 @@ function mapHoliday(row: HolidayRow): OfficialHoliday {
 async function saveEmployeeRecord(employee: Employee, previous?: Employee): Promise<ApiResult<Employee>> {
   if (!/^\d{5}$/.test(employee.id)) return { data: null, error: { code: 'INVALID_EMPLOYEE_CODE', message: 'رقم الموظف يجب أن يتكون من خمسة أرقام.' } }
   if (employee.name.trim().length < 2 || !employee.email.trim()) return { data: null, error: { code: 'INVALID_EMPLOYEE', message: 'أدخل الاسم والبريد الإلكتروني للموظف.' } }
+  if (!previous && !employee.accountUid?.trim()) return { data: null, error: { code: 'EMPLOYEE_UID_REQUIRED', message: 'أدخل UID لحساب Firebase Authentication الموجود مسبقاً.' } }
   const variables = {
     employeeCode: employee.id,
     firebaseUid: employee.accountUid?.trim() || null,
@@ -267,6 +238,29 @@ async function saveEmployeeRecord(employee: Employee, previous?: Employee): Prom
 
   const row = result.data?.employee
   return { data: row ? employeeFromRow(row) : employee, error: null }
+}
+
+function randomEmployeeCode(): string {
+  const randomValues = new Uint32Array(1)
+  const range = 90_000
+  const limit = Math.floor(0x1_0000_0000 / range) * range
+  let value: number
+  do {
+    globalThis.crypto.getRandomValues(randomValues)
+    value = randomValues[0]
+  } while (value >= limit)
+  return String(10_000 + (value % range))
+}
+
+async function createEmployeeRecord(employee: Employee): Promise<ApiResult<Employee>> {
+  if (!employee.accountUid?.trim()) return { data: null, error: { code: 'EMPLOYEE_UID_REQUIRED', message: 'أدخل UID لحساب Firebase Authentication الموجود مسبقاً.' } }
+  if (!globalThis.crypto?.getRandomValues) return { data: null, error: { code: 'SECURE_RANDOM_UNAVAILABLE', message: 'تعذر توليد رقم وظيفي آمن. افتح التطبيق عبر HTTPS ثم أعد المحاولة.' } }
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const result = await saveEmployeeRecord({ ...employee, id: randomEmployeeCode() })
+    if (result.error?.code === 'EMPLOYEE_CODE_TAKEN') continue
+    return result
+  }
+  return { data: null, error: { code: 'EMPLOYEE_CODE_ALLOCATION_FAILED', message: 'تعذر تخصيص رقم وظيفي فريد الآن. أعد المحاولة.' } }
 }
 
 async function deleteEmployeeRecord(employeeCode: string): Promise<ApiResult<void>> {
@@ -305,7 +299,7 @@ export const employeeService = {
     const row = result.data?.employees?.[0]
     return { data: row ? employeeFromRow(row) : null, error: null }
   },
-  createEmployee: (employee: Employee) => saveEmployeeRecord(employee),
+  createEmployee: createEmployeeRecord,
   updateEmployee: async (id: string, updates: Partial<Employee>): Promise<ApiResult<Employee>> => {
     const current = await employeeService.getEmployee(id)
     if (current.error || !current.data) return { data: null, error: current.error ?? { code: 'NOT_FOUND', message: 'لم يُعثر على الموظف.' } }

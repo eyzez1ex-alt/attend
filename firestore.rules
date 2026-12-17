@@ -69,9 +69,16 @@ service cloud.firestore {
       return data.keys().hasOnly(['employeeCode', 'email', 'isActive', 'updatedAt'])
         && data.keys().hasAll(['employeeCode', 'email', 'isActive', 'updatedAt'])
         && data.employeeCode is string && data.employeeCode.matches('^[0-9]{5}$')
-        && data.email == request.auth.token.email && data.isActive == true && data.updatedAt is string
-        && exists(employeePath) && get(employeePath).data.firebaseUid == uid
-        && get(employeePath).data.email == data.email && get(employeePath).data.isActive == data.isActive;
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.isActive is bool && data.updatedAt is string
+        && existsAfter(employeePath) && getAfter(employeePath).data.firebaseUid == uid
+        && getAfter(employeePath).data.email == data.email && getAfter(employeePath).data.isActive == data.isActive;
+    }
+    function employeeAccountMatchesAfter(uid, employeeCode, email, isActive) {
+      let accountPath = employeeAccountPath(uid);
+      return uid is string && uid.size() > 0 && uid.size() <= 128
+        && existsAfter(accountPath) && getAfter(accountPath).data.employeeCode == employeeCode
+        && getAfter(accountPath).data.email == email && getAfter(accountPath).data.isActive == isActive;
     }
     function validAttendance() {
       let data = request.resource.data;
@@ -181,13 +188,13 @@ service cloud.firestore {
     match /employees/{employeeCode} {
       allow get: if privileged() || (signedIn() && resource.data.email == request.auth.token.email);
       allow list: if privileged();
-      allow create: if manager() && validEmployee(employeeCode);
+      allow create: if manager() && validEmployee(employeeCode)
+        && ('firebaseUid' in request.resource.data)
+        && employeeAccountMatchesAfter(request.resource.data.firebaseUid, employeeCode, request.resource.data.email, request.resource.data.isActive);
       allow update: if (manager() && validEmployee(employeeCode)
+          && (!('firebaseUid' in request.resource.data) || request.resource.data.firebaseUid == null
+            || employeeAccountMatchesAfter(request.resource.data.firebaseUid, employeeCode, request.resource.data.email, request.resource.data.isActive))
           && (owner() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['firebaseUid', 'email'])))
-        || (signedIn() && resource.data.email == request.auth.token.email
-          && (!('firebaseUid' in resource.data) || resource.data.firebaseUid == null)
-          && request.resource.data.firebaseUid == request.auth.uid && validEmployee(employeeCode)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firebaseUid', 'updatedAt']))
         || (signedIn() && request.auth.uid == resource.data.firebaseUid && activeEmployee(request.auth.uid)
           && validEmployee(employeeCode) && request.resource.data.deviceStatus == 'assigned'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceStatus', 'updatedAt']));
@@ -196,11 +203,8 @@ service cloud.firestore {
     match /employeeAccounts/{uid} {
       allow get: if privileged() || (signedIn() && request.auth.uid == uid && (!exists(employeeAccountPath(uid)) || activeEmployee(uid)));
       allow list: if privileged();
-      allow create: if manager() && validEmployeeAccount(uid)
-        || (signedIn() && request.auth.uid == uid && validEmployeeAccount(uid));
-      allow update: if (manager() && validEmployeeAccount(uid))
-        || (signedIn() && request.auth.uid == uid && activeEmployee(uid) && validEmployeeAccount(uid)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt']));
+      allow create: if manager() && validEmployeeAccount(uid);
+      allow update: if manager() && validEmployeeAccount(uid);
       allow delete: if manager();
     }
     match /managers/{uid} {
