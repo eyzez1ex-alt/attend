@@ -13,6 +13,8 @@ const statusChoices: { id: AttendanceStatus; label: string }[] = [
   { id: 'present', label: 'حاضر' }, { id: 'absent', label: 'غائب' }, { id: 'late', label: 'متأخر' },
   { id: 'leave', label: 'في إجازة' }, { id: 'official-holiday', label: 'عطلة رسمية' }, { id: 'weekly-holiday', label: 'عطلة أسبوعية' },
 ]
+const shiftLabels: Record<WorkShift['name'], string> = { morning: 'صباحية', evening: 'مسائية', night: 'ليلية' }
+const cairoToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 
 function InlineNotice({ children, onClose }: { children: React.ReactNode; onClose?: () => void }) {
   return <div className="inline-notice"><CircleAlert size={17} /><span>{children}</span>{onClose && <button className="icon-button" aria-label="إخفاء" onClick={onClose}><X size={15} /></button>}</div>
@@ -132,6 +134,7 @@ export function EmployeesPage() {
   const [department, setDepartment] = useState('')
   const [status, setStatus] = useState('')
   const [departmentOptions, setDepartmentOptions] = useState<{ id: string; name: string }[]>([])
+  const [shiftOptions, setShiftOptions] = useState<WorkShift[]>([])
   const [dialog, setDialog] = useState<'add' | 'edit' | 'details' | null>(null)
   const [draft, setDraft] = useState<EmployeeDraft>(blankEmployee)
   const [notice, setNotice] = useState('')
@@ -141,11 +144,12 @@ export function EmployeesPage() {
   const [departmentBusy, setDepartmentBusy] = useState(false)
   useEffect(() => {
     let active = true
-    Promise.all([employeeService.getEmployees(), departmentService.getDepartments()]).then(([result, departmentResult]) => {
+    Promise.all([employeeService.getEmployees(), departmentService.getDepartments(), shiftService.getShifts()]).then(([result, departmentResult, shiftResult]) => {
       if (!active) return
-      if (result.error || departmentResult.error) setNotice(result.error?.message ?? departmentResult.error?.message ?? '')
+      if (result.error || departmentResult.error || shiftResult.error) setNotice(result.error?.message ?? departmentResult.error?.message ?? shiftResult.error?.message ?? '')
       setEmployees(result.data ?? [])
       setDepartmentOptions((departmentResult.data ?? []).filter(item => item.active).map(({ id, name }) => ({ id, name })))
+      setShiftOptions(shiftResult.data ?? [])
     })
     return () => { active = false }
   }, [])
@@ -211,6 +215,7 @@ export function EmployeesPage() {
         <FormField label="Firebase Authentication UID"><input required={dialog === 'add' || (dialog === 'edit' && isOwner)} value={draft.accountUid ?? ''} readOnly={dialog === 'edit' && !isOwner} onChange={e => setDraft({ ...draft, accountUid: e.target.value.trim() })} placeholder="انسخ UID من Firebase Authentication" autoComplete="off" /></FormField>
         <div className="form-callout"><ShieldCheck size={15} />أنشئ حساب الموظف في Firebase Authentication أولاً، ثم انسخ UID واستخدم البريد نفسه هنا. لا يمكن التحقق من وجود UID من واجهة المتصفح.</div>
         <FormField label="القسم"><select required value={draft.department} onChange={e => setDraft({ ...draft, department: e.target.value })}><option value="">اختر القسم</option>{departmentOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></FormField>
+        <FormField label="الشيفت"><select value={draft.shiftId ?? ''} onChange={e => setDraft({ ...draft, shiftId: e.target.value })}><option value="">بدون شيفت محدد</option>{shiftOptions.filter(item => item.active || item.id === draft.shiftId).map(item => <option key={item.id} value={item.id}>{shiftLabels[item.name]} · {item.startTime}{item.active ? '' : ' (غير مفعّل)'}</option>)}</select></FormField>
         <div className="form-callout"><Smartphone size={15} />يتعرف النظام على الجهاز تلقائياً عند أول تسجيل دخول، ويظل تغيير الجهاز من صلاحيات المدير.</div>
         <FormField label="حالة الحساب"><select value={draft.active ? 'active' : 'inactive'} onChange={e => setDraft({ ...draft, active: e.target.value === 'active' })}><option value="active">نشط</option><option value="inactive">غير نشط</option></select></FormField>
         <div className="modal-actions"><Button type="button" variant="secondary" onClick={() => setDialog(null)}>إلغاء</Button><Button type="submit">{dialog === 'add' ? 'إضافة الموظف' : 'حفظ التعديلات'}</Button></div>
@@ -333,10 +338,13 @@ export function AttendancePage() {
   const { session } = useAuthSession()
   const requiresSecondModerator = session?.role === 'moderator'
   const [records, setRecords] = useState<Attendance[]>([])
+  const [employees, setEmployees] = useState<Employee[]>([])
+  const [shifts, setShifts] = useState<WorkShift[]>([])
   const [audit, setAudit] = useState<AuditEntry[]>([])
-  const [date, setDate] = useState('')
+  const [date, setDate] = useState(cairoToday)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
+  const [shiftFilter, setShiftFilter] = useState('')
   const [view, setView] = useState<'table' | 'calendar' | 'audit'>('table')
   const [month, setMonth] = useState(new Date())
   const [editor, setEditor] = useState(false)
@@ -345,9 +353,21 @@ export function AttendancePage() {
   const [notice, setNotice] = useState('')
   useEffect(() => {
     let active = true
-    const from = date || `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-01`
+    Promise.all([employeeService.getEmployees(), shiftService.getShifts()]).then(([employeeResult, shiftResult]) => {
+      if (!active) return
+      if (employeeResult.error || shiftResult.error) setNotice(employeeResult.error?.message ?? shiftResult.error?.message ?? '')
+      setEmployees(employeeResult.data ?? [])
+      setShifts(shiftResult.data ?? [])
+    })
+    return () => { active = false }
+  }, [])
+  useEffect(() => {
+    let active = true
+    const monthStart = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-01`
     const lastDay = new Date(Date.UTC(month.getFullYear(), month.getMonth() + 1, 0)).getUTCDate()
-    const to = date || `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
+    const monthEnd = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
+    const from = view === 'table' && date ? date : monthStart
+    const to = view === 'table' && date ? date : monthEnd
     Promise.all([attendanceService.getAttendance({ from, to }), attendanceService.getAbsenceReport({ from, to })]).then(([result, absences]) => {
       if (!active) return
       if (result.error) setNotice(result.error.message)
@@ -356,7 +376,7 @@ export function AttendancePage() {
       setRecords([...(result.data ?? []), ...(absences.data ?? [])])
     })
     return () => { active = false }
-  }, [date, month])
+  }, [date, month, view])
   useEffect(() => {
     if (view !== 'audit') return
     let active = true
@@ -367,7 +387,20 @@ export function AttendancePage() {
     })
     return () => { active = false }
   }, [view])
-  const filtered = records.filter(r => (!date || r.date === date) && (!status || r.status === status) && `${r.employeeName} ${r.employeeId}`.toLowerCase().includes(query.toLowerCase()))
+  const employeeById = new Map(employees.map(employee => [employee.id, employee]))
+  const shiftById = new Map(shifts.map(shift => [shift.id, shift]))
+  const assignedShiftId = (record: Attendance) => employeeById.get(record.employeeId)?.shiftId ?? ''
+  const shiftName = (id: string) => {
+    const shift = shiftById.get(id)
+    return shift ? shiftLabels[shift.name] : id ? (shiftLabels[id as WorkShift['name']] ?? 'شيفت آخر') : 'بدون شيفت'
+  }
+  const filtered = records.filter(r => (!date || r.date === date) && (!status || r.status === status)
+    && (!shiftFilter || (shiftFilter === '__unassigned' ? !assignedShiftId(r) : assignedShiftId(r) === shiftFilter))
+    && `${r.employeeName} ${r.employeeId}`.toLowerCase().includes(query.toLowerCase()))
+  const shiftGroups = [...new Set(filtered.map(assignedShiftId))]
+    .sort((a, b) => (['morning', 'evening', 'night', ''].indexOf(a) < 0 ? 99 : ['morning', 'evening', 'night', ''].indexOf(a))
+      - (['morning', 'evening', 'night', ''].indexOf(b) < 0 ? 99 : ['morning', 'evening', 'night', ''].indexOf(b)))
+    .map(id => ({ id, label: shiftName(id), rows: filtered.filter(record => assignedShiftId(record) === id) }))
   const marks = Object.fromEntries(records.map(r => [r.date, r.status]))
   const submitDraft = (event: React.FormEvent<HTMLFormElement>) => { event.preventDefault(); const formDate = String(new FormData(event.currentTarget).get('date') ?? ''); if (formDate) setDraft(current => ({ ...current, date: formDate })); setConfirm(true) }
   const saveDraft = async () => {
@@ -394,9 +427,18 @@ export function AttendancePage() {
   const exportPending = () => records.length ? downloadAttendanceCsv(filtered, date || `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`) : setNotice('لا توجد سجلات حضور لتصديرها.')
   return <>
     <PageHeading eyebrow="السجلات اليومية" title="إدارة الحضور" description="راجع الحضور اليومي، عدّل السجلات، وتابع سجل التغييرات." actions={<><Button variant="secondary" onClick={exportPending}><Download size={16} />تصدير التقرير</Button><Button onClick={() => { setDraft(blankAttendance); setEditor(true) }}><Plus size={16} />سجل / تعديل</Button></>} />
-    <div className="filter-panel panel"><div className="search-box"><Search size={16} /><input aria-label="بحث الموظف" placeholder="اسم الموظف أو رقمه" value={query} onChange={e => setQuery(e.target.value)} /></div><label className="compact-filter"><span>التاريخ</span><input type="date" value={date} onChange={e => setDate(e.target.value)} /></label><label className="compact-filter"><span>الحالة</span><select value={status} onChange={e => setStatus(e.target.value)}><option value="">كل الحالات</option>{statusChoices.map(s => <option value={s.id} key={s.id}>{s.label}</option>)}</select></label><div className="view-tabs"><button className={view === 'table' ? 'selected' : ''} onClick={() => setView('table')}>يومي</button><button className={view === 'calendar' ? 'selected' : ''} onClick={() => setView('calendar')}>التقويم</button><button className={view === 'audit' ? 'selected' : ''} onClick={() => setView('audit')}>سجل التعديلات</button></div></div>
+    <div className="filter-panel panel"><div className="search-box"><Search size={16} /><input aria-label="بحث الموظف" placeholder="اسم الموظف أو رقمه" value={query} onChange={e => setQuery(e.target.value)} /></div><label className="compact-filter"><span>التاريخ</span><input type="date" value={date} onChange={e => setDate(e.target.value)} /></label><label className="compact-filter"><span>الحالة</span><select value={status} onChange={e => setStatus(e.target.value)}><option value="">كل الحالات</option>{statusChoices.map(s => <option value={s.id} key={s.id}>{s.label}</option>)}</select></label><label className="compact-filter"><span>الشيفت</span><select value={shiftFilter} onChange={e => setShiftFilter(e.target.value)}><option value="">كل الشيفتات</option>{shifts.map(shift => <option value={shift.id} key={shift.id}>{shiftLabels[shift.name]}</option>)}<option value="__unassigned">بدون شيفت</option></select></label><div className="view-tabs"><button className={view === 'table' ? 'selected' : ''} onClick={() => setView('table')}>يومي</button><button className={view === 'calendar' ? 'selected' : ''} onClick={() => setView('calendar')}>التقويم</button><button className={view === 'audit' ? 'selected' : ''} onClick={() => setView('audit')}>سجل التعديلات</button></div></div>
     {notice && <InlineNotice onClose={() => setNotice('')}>{notice}</InlineNotice>}
-    {view === 'table' && (filtered.length ? <div className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>الموظف</th><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الحالة</th><th>تحقق GPS</th><th></th></tr></thead><tbody>{filtered.map(r => <tr key={r.id}><td><strong>{r.employeeName}</strong><small className="table-subline">{r.employeeId}</small></td><td>{r.date}</td><td>{r.checkIn ?? '—'}</td><td>{r.checkOut ?? '—'}</td><td><StatusBadge status={r.status} /></td><td><StatusBadge status={r.gpsVerified === true ? 'approved' : r.gpsVerified === false ? 'rejected' : 'pending'}>{r.gpsVerified === true ? 'تم التحقق' : r.gpsVerified === false ? 'لم يتم التحقق' : 'غير متاح'}</StatusBadge></td><td><button className="icon-button" title="تعديل السجل" onClick={() => editRow(r)}><Pencil size={15} /></button></td></tr>)}</tbody></table></div><div className="table-foot">{filtered.length} سجل</div></div> : <div className="panel empty-panel"><EmptyState title="لا توجد سجلات حضور" description="ستظهر سجلات اليوم هنا بعد وصول البيانات أو إضافتها من خلال النموذج." icon="records" action={<Button variant="secondary" onClick={() => { setDraft(blankAttendance); setEditor(true) }}><Plus size={16} />فتح محرر السجل</Button>} /></div>)}
+    {view === 'table' && (shiftGroups.length ? <div className="attendance-shift-groups">{shiftGroups.map(group => {
+      const checkedIn = group.rows.filter(row => row.status === 'present' || row.status === 'late').length
+      const checkedOut = group.rows.filter(row => Boolean(row.checkOut)).length
+      const absent = group.rows.filter(row => row.status === 'absent').length
+      return <section className="panel attendance-shift-panel" key={group.id || 'unassigned'}>
+        <div className="attendance-shift-heading"><div><div className="attendance-shift-title"><Clock3 size={17} /><h2>شيفت {group.label}</h2></div><small>{group.rows.length} سجل في {date || 'التاريخ المحدد'}</small></div><div className="attendance-shift-stats"><span>حضور {checkedIn}</span><span>انصراف {checkedOut}</span><span>غياب مسجل {absent}</span></div></div>
+        <div className="table-scroll"><table><thead><tr><th>الموظف</th><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الحالة</th><th>تحقق GPS</th><th></th></tr></thead><tbody>{group.rows.map(r => <tr key={r.id}><td><strong>{r.employeeName}</strong><small className="table-subline">{r.employeeId}</small></td><td>{r.date}</td><td>{r.checkIn ?? '—'}</td><td>{r.checkOut ?? '—'}</td><td><StatusBadge status={r.status} /></td><td><StatusBadge status={r.gpsVerified === true ? 'approved' : r.gpsVerified === false ? 'rejected' : 'pending'}>{r.gpsVerified === true ? 'تم التحقق' : r.gpsVerified === false ? 'لم يتم التحقق' : 'غير متاح'}</StatusBadge></td><td><button className="icon-button" title="تعديل السجل" onClick={() => editRow(r)}><Pencil size={15} /></button></td></tr>)}</tbody></table></div>
+        <div className="table-foot">{group.rows.length} سجل · {group.label}</div>
+      </section>
+    })}</div> : <div className="panel empty-panel"><EmptyState title="لا توجد سجلات لهذا التاريخ" description="عند اختيار يوم، ستظهر سجلات الموظفين مجمعة حسب الشيفت المعيّن لهم." icon="records" action={<Button variant="secondary" onClick={() => { setDraft({ ...blankAttendance, date }); setEditor(true) }}><Plus size={16} />فتح محرر السجل</Button>} /></div>)}
     {view === 'calendar' && <MonthCalendar month={month} onMonthChange={setMonth} marks={marks} />}
     {view === 'audit' && (audit.length ? <div className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>السجل</th><th>التعديل</th><th>وقت التعديل</th><th>الجهة</th></tr></thead><tbody>{audit.map(a => <tr key={a.id}><td>{a.recordLabel}</td><td>{a.summary}</td><td>{a.changedAt}</td><td>المشرف الحالي</td></tr>)}</tbody></table></div></div> : <div className="panel empty-panel"><EmptyState title="سجل التعديلات فارغ" description="ستُعرض هنا تعديلات المشرفين مع وقت التغيير وملخصه." icon="records" /></div>)}
     {editor && <Modal title="محرر سجل الحضور" description="أدخل بيانات السجل. سيُطلب تأكيد قبل تحديث العرض المحلي." onClose={() => setEditor(false)}>
